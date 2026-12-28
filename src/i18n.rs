@@ -199,6 +199,8 @@ fn en(key: &str) -> Option<&'static str> {
         "settings.aboutRuntimeDesc" => "Zero WebView, zero JavaScript runtime. Native Metal/DirectX/Vulkan rendering with pure-Rust RaTeX math, Mermaid diagrams, syntect highlighting, and live file watching.",
 
         // Theme descriptions
+        "theme.scheme.darkOnly" => "Dark only",
+        "theme.scheme.lightOnly" => "Light only",
         "theme.desc.github" => "GitHub README look: crisp sans-serif, ruled H1/H2 headings, clean neutral surfaces.",
         "theme.desc.night" => "Classic slate dark theme: restful charcoal canvas, soft silver ink.",
         "theme.desc.gothic" => "Geometric and airy: crisp Century Gothic lines with bold oxblood accents.",
@@ -457,6 +459,8 @@ fn zh(key: &str) -> Option<&'static str> {
         "settings.aboutRuntimeDesc" => "零 WebView、零 JS 引擎。基于 Metal/DirectX/Vulkan 原生渲染，内置纯 Rust RaTeX 公式、Mermaid 图表、syntect 代码高亮与原生文件监听。",
 
         // Theme descriptions
+        "theme.scheme.darkOnly" => "仅深色",
+        "theme.scheme.lightOnly" => "仅浅色",
         "theme.desc.github" => "经典 GitHub README 风格：清爽无衬线字体、带底线的一二级标题。",
         "theme.desc.night" => "经典暗夜石板灰主题：柔和护眼深灰底色与银灰墨色。",
         "theme.desc.gothic" => "通透几何风：明快无衬线线条搭配深红酒红强调色。",

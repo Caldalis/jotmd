@@ -536,15 +536,7 @@ pub fn resolve_theme(appearance: &AppearanceSettings, system_dark: bool) -> Reso
     let prefer_dark =
         appearance.mode == "dark" || (appearance.mode == "auto" && system_dark);
 
-    let chosen_id = if appearance.mode == "auto" && prefer_dark && appearance.theme == "github" {
-        if appearance.dark_theme.is_empty() {
-            "github"
-        } else {
-            appearance.dark_theme.as_str()
-        }
-    } else {
-        appearance.theme.as_str()
-    };
+    let chosen_id = appearance.theme.as_str();
 
     let theme = themes
         .into_iter()
@@ -588,5 +580,37 @@ mod tests {
         a.mode = "dark".into();
         let dark = resolve_theme(&a, false);
         assert!(dark.is_dark);
+    }
+
+    #[test]
+    fn github_theme_selectable_in_auto_mode_even_with_legacy_dark_theme() {
+        let mut a = AppearanceSettings::default();
+        a.mode = "auto".into();
+        a.theme = "github".into();
+        a.dark_theme = "night".into();
+
+        let dark_auto = resolve_theme(&a, true);
+        assert_eq!(dark_auto.id, "github");
+        assert!(dark_auto.is_dark);
+
+        let light_auto = resolve_theme(&a, false);
+        assert_eq!(light_auto.id, "github");
+        assert!(!light_auto.is_dark);
+    }
+
+    #[test]
+    fn every_builtin_theme_resolves_to_itself_in_all_modes() {
+        for mode in ["auto", "light", "dark"] {
+            for system_dark in [false, true] {
+                for t in builtin_themes() {
+                    let mut a = AppearanceSettings::default();
+                    a.mode = mode.into();
+                    a.theme = t.id.into();
+                    a.dark_theme = "night".into();
+                    let resolved = resolve_theme(&a, system_dark);
+                    assert_eq!(resolved.id, t.id);
+                }
+            }
+        }
     }
 }

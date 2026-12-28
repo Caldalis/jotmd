@@ -1159,12 +1159,25 @@ impl JotWorkbench {
 
     pub fn set_theme_id(&mut self, id: &str, cx: &mut Context<Self>) {
         self.settings.appearance.theme = id.to_string();
+        self.settings.appearance.dark_theme = id.to_string();
         self.persist_and_sync_settings(cx);
         self.show_toast(self.theme.name, cx);
     }
 
     pub fn toggle_dark_light(&mut self, cx: &mut Context<Self>) {
-        let next = if self.theme.is_dark { "light" } else { "dark" };
+        let want_dark = !self.theme.is_dark;
+        let next = if want_dark { "dark" } else { "light" };
+        let current_scheme = crate::themes::builtin_themes()
+            .into_iter()
+            .find(|t| t.id == self.settings.appearance.theme)
+            .map(|t| t.scheme)
+            .unwrap_or(crate::themes::ThemeScheme::Auto);
+        if (!want_dark && current_scheme == crate::themes::ThemeScheme::DarkOnly)
+            || (want_dark && current_scheme == crate::themes::ThemeScheme::LightOnly)
+        {
+            self.settings.appearance.theme = "github".to_string();
+            self.settings.appearance.dark_theme = "github".to_string();
+        }
         self.set_appearance_mode(next, cx);
     }
 

@@ -726,6 +726,11 @@ impl JotWorkbench {
                     }
                 }
             };
+            let scheme_badge = match t.scheme {
+                crate::themes::ThemeScheme::DarkOnly => Some(tr(lang, "theme.scheme.darkOnly")),
+                crate::themes::ThemeScheme::LightOnly => Some(tr(lang, "theme.scheme.lightOnly")),
+                crate::themes::ThemeScheme::Auto => None,
+            };
             let tid = t.id;
             theme_grid = theme_grid.child(
                 div()
@@ -843,10 +848,35 @@ impl JotWorkbench {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if active { p.accent } else { p.heading })
-                                    .child(t.name),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if active { p.accent } else { p.heading })
+                                            .child(t.name),
+                                    )
+                                    .when_some(scheme_badge, |d, badge| {
+                                        d.child(
+                                            div()
+                                                .px(px(5.0))
+                                                .py(px(1.0))
+                                                .rounded(px(4.0))
+                                                .bg(if p.is_dark {
+                                                    p.sidebar_bg
+                                                } else {
+                                                    p.surface
+                                                })
+                                                .border_1()
+                                                .border_color(p.border.opacity(0.85))
+                                                .text_size(px(10.0))
+                                                .text_color(p.muted)
+                                                .child(badge),
+                                        )
+                                    }),
                             )
                             .when(active, |d| {
                                 d.child(
