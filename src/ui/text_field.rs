@@ -9,6 +9,8 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::ui::icons::sp;
+
 actions!(
     text_field,
     [
@@ -16,6 +18,8 @@ actions!(
         FieldDelete,
         FieldLeft,
         FieldRight,
+        FieldUp,
+        FieldDown,
         FieldSelectLeft,
         FieldSelectRight,
         FieldHome,
@@ -34,6 +38,8 @@ pub enum TextFieldEvent {
     Changed(String),
     Submitted(String),
     Escaped,
+    ArrowUp,
+    ArrowDown,
 }
 
 pub struct TextField {
@@ -306,6 +312,14 @@ impl TextField {
 
     fn on_escape(&mut self, _: &FieldEscape, _: &mut Window, cx: &mut Context<Self>) {
         cx.emit(TextFieldEvent::Escaped);
+    }
+
+    fn on_up(&mut self, _: &FieldUp, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(TextFieldEvent::ArrowUp);
+    }
+
+    fn on_down(&mut self, _: &FieldDown, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(TextFieldEvent::ArrowDown);
     }
 
     fn on_mouse_down(
@@ -599,7 +613,7 @@ impl Element for FieldTextElement {
             vec![base_run]
         };
 
-        let font_size = px(f.font_size_px);
+        let font_size = sp(f.font_size_px).to_pixels(window.rem_size());
         let line = window
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
@@ -715,6 +729,8 @@ impl Render for TextField {
             .on_action(cx.listener(Self::on_paste))
             .on_action(cx.listener(Self::on_enter))
             .on_action(cx.listener(Self::on_escape))
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -722,14 +738,14 @@ impl Render for TextField {
             .flex()
             .items_center()
             .w_full()
-            .px(px(9.0))
-            .py(px(4.5))
-            .rounded(px(7.0))
+            .px(sp(9.0))
+            .py(sp(4.5))
+            .rounded(sp(7.0))
             .bg(self.bg_color)
             .border_1()
             .border_color(border)
-            .text_size(px(self.font_size_px))
-            .line_height(px(self.font_size_px * 1.4))
+            .text_size(sp(self.font_size_px))
+            .line_height(sp(self.font_size_px * 1.4))
             .overflow_hidden()
             .child(FieldTextElement { field: cx.entity() })
     }

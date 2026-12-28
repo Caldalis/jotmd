@@ -14,9 +14,9 @@ use crate::editor::{
 use crate::i18n::{ResolvedLang, tr};
 use crate::themes::builtin_themes;
 use crate::ui::text_field::{
-    FieldBackspace, FieldCopy, FieldCut, FieldDelete, FieldEnd, FieldEnter, FieldEscape,
+    FieldBackspace, FieldCopy, FieldCut, FieldDelete, FieldDown, FieldEnd, FieldEnter, FieldEscape,
     FieldHome, FieldLeft, FieldPaste, FieldRight, FieldSelectAll, FieldSelectLeft,
-    FieldSelectRight,
+    FieldSelectRight, FieldUp,
 };
 
 actions!(
@@ -38,6 +38,9 @@ actions!(
         ToggleSidebar,
         ToggleDetailPanel,
         ToggleToolbar,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
         OpenFind,
         OpenFindReplace,
         OpenGlobalSearch,
@@ -92,6 +95,12 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new(primary!("alt-\\"), ToggleSplitView, None),
         KeyBinding::new(primary!("shift-l"), ToggleSidebar, None),
         KeyBinding::new(primary!("shift-1"), ToggleDetailPanel, None),
+        KeyBinding::new(primary!("="), ZoomIn, None),
+        KeyBinding::new(primary!("shift-="), ZoomIn, None),
+        KeyBinding::new(primary!("-"), ZoomOut, None),
+        KeyBinding::new(primary!("shift-0"), ZoomReset, None),
+        KeyBinding::new(primary!("alt-0"), ZoomReset, None),
+        KeyBinding::new(primary!("0"), ZoomReset, None),
         KeyBinding::new(primary!("f"), OpenFind, None),
         KeyBinding::new(primary!("alt-f"), OpenFindReplace, None),
         KeyBinding::new(primary!("shift-f"), OpenGlobalSearch, None),
@@ -153,6 +162,8 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("delete", FieldDelete, Some("TextField")),
         KeyBinding::new("left", FieldLeft, Some("TextField")),
         KeyBinding::new("right", FieldRight, Some("TextField")),
+        KeyBinding::new("up", FieldUp, Some("TextField")),
+        KeyBinding::new("down", FieldDown, Some("TextField")),
         KeyBinding::new("shift-left", FieldSelectLeft, Some("TextField")),
         KeyBinding::new("shift-right", FieldSelectRight, Some("TextField")),
         KeyBinding::new("home", FieldHome, Some("TextField")),
@@ -259,6 +270,10 @@ pub fn apply_native_menus(cx: &mut App, lang: ResolvedLang, active_theme_id: &st
             MenuItem::action(tr(lang, "menu.typewriterMode"), ToggleTypewriterMode),
             MenuItem::action(tr(lang, "menu.zenMode"), ToggleZenMode),
             MenuItem::action(tr(lang, "menu.splitView"), ToggleSplitView),
+            MenuItem::separator(),
+            MenuItem::action(tr(lang, "menu.zoomIn"), ZoomIn),
+            MenuItem::action(tr(lang, "menu.zoomOut"), ZoomOut),
+            MenuItem::action(tr(lang, "menu.zoomReset"), ZoomReset),
             MenuItem::separator(),
             MenuItem::action(tr(lang, "menu.sidebar"), ToggleSidebar),
             MenuItem::action(tr(lang, "menu.detail"), ToggleDetailPanel),

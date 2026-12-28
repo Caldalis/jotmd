@@ -1,6 +1,13 @@
 use std::borrow::Cow;
 
-use gpui::{AssetSource, Hsla, Result, SharedString, Svg, prelude::*, px, svg};
+use gpui::{AssetSource, Hsla, Rems, Result, SharedString, Svg, prelude::*, rems, svg};
+
+/// Converts a 100%-scale design pixel size into `Rems` so the entire UI scales uniformly
+/// with `window.set_rem_size(px(16.0 * zoom_level))`.
+#[inline]
+pub fn sp(design_px: f32) -> Rems {
+    rems(design_px / 16.0)
+}
 
 /// Embedded pure-Rust monochrome Lucide-style vector icon pack.
 /// Served directly from static memory via GPUI's `AssetSource` with zero disk I/O.
@@ -17,12 +24,12 @@ impl AssetSource for JotAssets {
     }
 }
 
-/// Create a crisp monochrome vector SVG icon tinted with `color`.
+/// Create a crisp monochrome vector SVG icon tinted with `color`, scaled by global UI zoom.
 pub fn icon(name: &'static str, size_px: f32, color: Hsla) -> Svg {
     svg()
         .path(name)
-        .w(px(size_px))
-        .h(px(size_px))
+        .w(sp(size_px))
+        .h(sp(size_px))
         .flex_shrink_0()
         .text_color(color)
 }
@@ -157,6 +164,12 @@ fn icon_svg_bytes(path: &str) -> Option<&'static [u8]> {
         }
         "icons/align-center.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="3" y1="6" y2="6"/><line x1="17" x2="7" y1="12" y2="12"/><line x1="19" x2="5" y1="18" y2="18"/></svg>"##
+        }
+        "icons/rotate-ccw.svg" => {
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>"##
+        }
+        "icons/zoom-in.svg" => {
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" x2="16.65" y1="21" y2="16.65"/><line x1="11" x2="11" y1="8" y2="14"/><line x1="8" x2="14" y1="11" y2="11"/></svg>"##
         }
         "icons/printer.svg" => {
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>"##

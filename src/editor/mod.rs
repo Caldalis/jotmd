@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
@@ -13,7 +14,7 @@ use gpui::{
 use regex::RegexBuilder;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::core::markdown_stats::extract_outline;
+use crate::core::markdown_stats::{OutlineHeading, extract_outline};
 use crate::core::settings::AppSettings;
 use crate::markdown::ast::{
     AlertKind, DocBlock, ListKind, TableAlign, parse_blocks, parse_inline_segments,
@@ -180,10 +181,14 @@ pub struct MarkdownEditor {
     pub find_query: String,
     pub find_case_sensitive: bool,
     pub find_regex: bool,
-    pub find_matches: Vec<Range<usize>>,
+    pub find_matches: Rc<Vec<Range<usize>>>,
     pub active_find_idx: Option<usize>,
-    cached_blocks: Vec<DocBlock>,
+    cached_blocks: Rc<Vec<DocBlock>>,
+    cached_outline: Rc<Vec<OutlineHeading>>,
     paint_cache: Rc<RefCell<EditorPaintCache>>,
+    scroll_anim: Option<(f32, f32, Instant, f32)>,
+    caret_visible: bool,
+    caret_epoch: u64,
 }
 
 impl EventEmitter<EditorEvent> for MarkdownEditor {}
@@ -197,6 +202,7 @@ impl MarkdownEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let blocks = parse_blocks(&initial_content);
+        let outline = extract_outline(&initial_content);
         let initial_cursor = initial_cursor_after_frontmatter(&blocks);
         Self {
             focus_handle: cx.focus_handle(),
@@ -219,10 +225,14 @@ impl MarkdownEditor {
             find_query: String::new(),
             find_case_sensitive: false,
             find_regex: false,
-            find_matches: Vec::new(),
+            find_matches: Rc::new(Vec::new()),
             active_find_idx: None,
-            cached_blocks: blocks,
+            cached_blocks: Rc::new(blocks),
+            cached_outline: Rc::new(outline),
             paint_cache: Rc::new(RefCell::new(EditorPaintCache::default())),
+            scroll_anim: None,
+            caret_visible: true,
+            caret_epoch: 0,
         }
     }
 
@@ -300,12 +310,55 @@ impl MarkdownEditor {
         self.selected_range = pos..pos;
         self.selection_reversed = false;
         self.preferred_x = None;
-        self.scroll_cursor_into_view(true);
+        self.reset_caret_blink(cx);
+        self.scroll_cursor_into_view(true, cx);
         self.emit_selection(cx);
         cx.notify();
     }
 
-    pub fn scroll_cursor_into_view(&self, align_near_top: bool) {
+    fn start_smooth_scroll(&mut self, target_y: Pixels, duration_secs: f32, cx: &mut Context<Self>) {
+        let max_scroll = f32::from(self.scroll_handle.max_offset().y).max(0.0);
+        let clamped_target = f32::from(target_y).clamp(-max_scroll, 0.0);
+        let cur_y = f32::from(self.scroll_handle.offset().y);
+        if (clamped_target - cur_y).abs() < 18.0 {
+            self.scroll_anim = None;
+            let cur = self.scroll_handle.offset();
+            self.scroll_handle.set_offset(point(cur.x, px(clamped_target)));
+            return;
+        }
+        self.scroll_anim = Some((cur_y, clamped_target, Instant::now(), duration_secs));
+        cx.notify();
+    }
+
+    fn reset_caret_blink(&mut self, cx: &mut Context<Self>) {
+        self.caret_visible = true;
+        self.caret_epoch = self.caret_epoch.wrapping_add(1);
+        let epoch = self.caret_epoch;
+        cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(530))
+                    .await;
+                let keep_going = cx.update(|cx| {
+                    weak.update(cx, |this, cx| {
+                        if this.caret_epoch != epoch || !this.selected_range.is_empty() {
+                            return false;
+                        }
+                        this.caret_visible = !this.caret_visible;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false)
+                });
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn scroll_cursor_into_view(&mut self, align_near_top: bool, cx: &mut Context<Self>) {
         let cursor = self.cursor_offset();
         let viewport = self.scroll_handle.bounds();
         if viewport.size.height <= px(10.0) {
@@ -327,40 +380,44 @@ impl MarkdownEditor {
             let desired_y = viewport.top() + viewport.size.height * 0.45;
             let delta = desired_y - tb.top();
             let next_y = (cur.y + delta).min(px(0.0));
-            self.scroll_handle.set_offset(point(cur.x, next_y));
+            self.start_smooth_scroll(next_y, 0.14, cx);
         } else if align_near_top {
             let desired_y = viewport.top() + px(64.0);
             let delta = desired_y - tb.top();
             let next_y = (cur.y + delta).min(px(0.0));
-            self.scroll_handle.set_offset(point(cur.x, next_y));
+            self.start_smooth_scroll(next_y, 0.18, cx);
         } else if tb.top() < viewport.top() + px(36.0) {
             let delta = (viewport.top() + px(48.0)) - tb.top();
             let next_y = (cur.y + delta).min(px(0.0));
-            self.scroll_handle.set_offset(point(cur.x, next_y));
+            self.start_smooth_scroll(next_y, 0.12, cx);
         } else if tb.bottom() > viewport.bottom() - px(36.0) {
             let delta = (viewport.bottom() - px(48.0)) - tb.bottom();
             let next_y = (cur.y + delta).min(px(0.0));
-            self.scroll_handle.set_offset(point(cur.x, next_y));
+            self.start_smooth_scroll(next_y, 0.12, cx);
         }
     }
 
     fn on_page_up(&mut self, _: &EdPageUp, _: &mut Window, cx: &mut Context<Self>) {
         let vp = self.scroll_handle.bounds();
         let step = (vp.size.height * 0.82).max(px(200.0));
-        let cur = self.scroll_handle.offset();
-        let next_y = (cur.y + step).min(px(0.0));
-        self.scroll_handle.set_offset(point(cur.x, next_y));
-        cx.notify();
+        let base_y = self
+            .scroll_anim
+            .map(|(_, target, _, _)| px(target))
+            .unwrap_or_else(|| self.scroll_handle.offset().y);
+        let next_y = (base_y + step).min(px(0.0));
+        self.start_smooth_scroll(next_y, 0.16, cx);
     }
 
     fn on_page_down(&mut self, _: &EdPageDown, _: &mut Window, cx: &mut Context<Self>) {
         let vp = self.scroll_handle.bounds();
         let step = (vp.size.height * 0.82).max(px(200.0));
-        let cur = self.scroll_handle.offset();
+        let base_y = self
+            .scroll_anim
+            .map(|(_, target, _, _)| px(target))
+            .unwrap_or_else(|| self.scroll_handle.offset().y);
         let max_scroll = self.scroll_handle.max_offset().y;
-        let next_y = (cur.y - step).max(-max_scroll);
-        self.scroll_handle.set_offset(point(cur.x, next_y));
-        cx.notify();
+        let next_y = (base_y - step).max(-max_scroll);
+        self.start_smooth_scroll(next_y, 0.16, cx);
     }
 
     pub fn jump_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
@@ -403,7 +460,7 @@ impl MarkdownEditor {
         self.active_find_idx = Some(next);
         self.selected_range = self.find_matches[next].clone();
         self.selection_reversed = false;
-        self.scroll_cursor_into_view(false);
+        self.scroll_cursor_into_view(false, cx);
         self.emit_selection(cx);
         cx.notify();
     }
@@ -445,7 +502,7 @@ impl MarkdownEditor {
         self.push_undo();
         let mut out = String::with_capacity(self.content.len());
         let mut last = 0usize;
-        for r in &self.find_matches {
+        for r in self.find_matches.iter() {
             if r.start >= last && r.end <= self.content.len() {
                 out.push_str(&self.content[last..r.start]);
                 out.push_str(replacement);
@@ -464,8 +521,9 @@ impl MarkdownEditor {
     }
 
     fn recompute_find_matches(&mut self) {
-        self.find_matches.clear();
+        let mut matches = Vec::new();
         if self.find_query.is_empty() {
+            self.find_matches = Rc::new(matches);
             self.active_find_idx = None;
             return;
         }
@@ -480,21 +538,23 @@ impl MarkdownEditor {
         {
             for m in re.find_iter(&self.content) {
                 if m.start() < m.end() {
-                    self.find_matches.push(m.start()..m.end());
-                    if self.find_matches.len() >= 2000 {
+                    matches.push(m.start()..m.end());
+                    if matches.len() >= 2000 {
                         break;
                     }
                 }
             }
         }
+        self.find_matches = Rc::new(matches);
     }
 
     fn rebuild_blocks(&mut self) {
-        self.cached_blocks = parse_blocks(&self.content);
+        self.cached_blocks = Rc::new(parse_blocks(&self.content));
+        self.cached_outline = Rc::new(extract_outline(&self.content));
     }
 
     fn push_undo(&mut self) {
-        if self.undo_stack.len() >= 120 {
+        if self.undo_stack.len() >= 64 {
             self.undo_stack.remove(0);
         }
         self.undo_stack
@@ -521,6 +581,7 @@ impl MarkdownEditor {
         self.preferred_x = None;
         self.rebuild_blocks();
         self.recompute_find_matches();
+        self.reset_caret_blink(cx);
         cx.emit(EditorEvent::ContentChanged);
         self.emit_selection(cx);
         cx.notify();
@@ -692,6 +753,7 @@ impl MarkdownEditor {
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         self.preferred_x = None;
+        self.reset_caret_blink(cx);
         window.notify_text_selection_changed(&self.focus_handle);
         self.emit_selection(cx);
         cx.notify();
@@ -817,7 +879,8 @@ impl MarkdownEditor {
                 cx.notify();
             }
             self.preferred_x = Some(pref_x);
-            self.scroll_cursor_into_view(false);
+            self.reset_caret_blink(cx);
+            self.scroll_cursor_into_view(false, cx);
             return;
         }
 
@@ -1459,9 +1522,10 @@ struct RichLineSpec {
     cursor_offset: usize,
     marked_range: Option<Range<usize>>,
     is_focused: bool,
+    caret_visible: bool,
     caret_color: Hsla,
     selection_color: Hsla,
-    find_matches: Vec<Range<usize>>,
+    find_matches: Rc<Vec<Range<usize>>>,
     active_find_range: Option<Range<usize>>,
     paint_cache: Rc<RefCell<EditorPaintCache>>,
 }
@@ -1477,7 +1541,7 @@ struct RichLineElement {
 }
 
 impl Element for RichLineElement {
-    type RequestLayoutState = Option<WrappedLine>;
+    type RequestLayoutState = Rc<RefCell<Option<(Option<Pixels>, WrappedLine)>>>;
     type PrepaintState = RichLinePrepaint;
 
     fn id(&self) -> Option<ElementId> {
@@ -1494,11 +1558,13 @@ impl Element for RichLineElement {
         _: Option<&gpui::InspectorElementId>,
         window: &mut Window,
         _cx: &mut App,
-    ) -> (LayoutId, Option<WrappedLine>) {
+    ) -> (LayoutId, Self::RequestLayoutState) {
         let text = self.spec.display_text.clone();
         let runs = self.spec.runs.clone();
         let font_size = self.spec.font_size;
         let line_height = self.spec.line_height;
+        let shaped_cache: Self::RequestLayoutState = Rc::new(RefCell::new(None));
+        let shaped_cache_for_measure = shaped_cache.clone();
 
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
@@ -1524,13 +1590,15 @@ impl Element for RichLineElement {
 
             if let Some(wrapped) = shaped {
                 let h = wrapped.size(line_height).height.max(line_height);
-                size(wrap_width.unwrap_or(wrapped.width()), h)
+                let w = wrap_width.unwrap_or(wrapped.width());
+                *shaped_cache_for_measure.borrow_mut() = Some((wrap_width, wrapped));
+                size(w, h)
             } else {
                 size(wrap_width.unwrap_or(px(40.0)), line_height)
             }
         });
 
-        (layout_id, None)
+        (layout_id, shaped_cache)
     }
 
     fn prepaint(
@@ -1538,49 +1606,76 @@ impl Element for RichLineElement {
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut Option<WrappedLine>,
+        layout_state: &mut Self::RequestLayoutState,
         window: &mut Window,
         _: &mut App,
     ) -> RichLinePrepaint {
         let wrap_width = Some((bounds.size.width).max(px(40.0)));
-        let text = if self.spec.display_text.is_empty() {
-            SharedString::from(" ")
-        } else {
-            self.spec.display_text.clone()
-        };
-        let mut runs = self.spec.runs.clone();
-        if self.spec.display_text.is_empty() && runs.is_empty() {
-            runs.push(TextRun {
-                len: 1,
-                font: window.text_style().font(),
-                color: gpui::transparent_black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
+        let has_marked_overlap = self.spec.marked_range.as_ref().is_some_and(|marked| {
+            marked.start < self.spec.doc_range.end
+                && marked.end > self.spec.doc_range.start
+                && self.spec.display_to_doc.is_none()
+        });
+
+        // Reuse the WrappedLine shaped during request_layout when width matches — eliminates
+        // 50% of CoreText shaping overhead on every frame!
+        let reused = if !self.spec.display_text.is_empty() && !has_marked_overlap {
+            let mut slot = layout_state.borrow_mut();
+            let width_ok = slot.as_ref().is_some_and(|(cached_w, _)| {
+                match (cached_w, wrap_width) {
+                    (Some(a), Some(b)) => (f32::from(*a) - f32::from(b)).abs() < 0.75,
+                    _ => false,
+                }
             });
-        }
-
-        // Apply IME marked underline if overlapping this line
-        if let Some(marked) = &self.spec.marked_range
-            && marked.start < self.spec.doc_range.end
-            && marked.end > self.spec.doc_range.start
-            && self.spec.display_to_doc.is_none()
-        {
-            let m_start = marked.start.saturating_sub(self.spec.doc_range.start);
-            let m_end = marked
-                .end
-                .min(self.spec.doc_range.end)
-                .saturating_sub(self.spec.doc_range.start);
-            if m_start < m_end {
-                runs = apply_underline_to_runs(&runs, m_start..m_end, self.spec.caret_color);
+            if width_ok {
+                slot.take().map(|(_, wl)| wl)
+            } else {
+                None
             }
-        }
+        } else {
+            None
+        };
 
-        let wrapped = window
-            .text_system()
-            .shape_text(text, self.spec.font_size, &runs, wrap_width, None)
-            .ok()
-            .and_then(|mut v| v.pop());
+        let wrapped = if let Some(wl) = reused {
+            Some(wl)
+        } else {
+            let text = if self.spec.display_text.is_empty() {
+                SharedString::from(" ")
+            } else {
+                self.spec.display_text.clone()
+            };
+            let mut runs = self.spec.runs.clone();
+            if self.spec.display_text.is_empty() && runs.is_empty() {
+                runs.push(TextRun {
+                    len: 1,
+                    font: window.text_style().font(),
+                    color: gpui::transparent_black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                });
+            }
+
+            // Apply IME marked underline if overlapping this line
+            if let Some(marked) = &self.spec.marked_range
+                && has_marked_overlap
+            {
+                let m_start = marked.start.saturating_sub(self.spec.doc_range.start);
+                let m_end = marked
+                    .end
+                    .min(self.spec.doc_range.end)
+                    .saturating_sub(self.spec.doc_range.start);
+                if m_start < m_end {
+                    runs = apply_underline_to_runs(&runs, m_start..m_end, self.spec.caret_color);
+                }
+            }
+
+            window
+                .text_system()
+                .shape_text(text, self.spec.font_size, &runs, wrap_width, None)
+                .ok()
+                .and_then(|mut v| v.pop())
+        };
 
         let mut quads = Vec::new();
         let mut caret = None;
@@ -1589,7 +1684,7 @@ impl Element for RichLineElement {
             let lh = self.spec.line_height;
 
             // Paint find-in-document match highlights
-            for m in &self.spec.find_matches {
+            for m in self.spec.find_matches.iter() {
                 if m.end > self.spec.doc_range.start && m.start < self.spec.doc_range.end {
                     let ds = map_doc_to_display(
                         &self.spec.doc_range,
@@ -1645,6 +1740,7 @@ impl Element for RichLineElement {
 
             // Paint caret when focused & empty selection inside this line
             if self.spec.is_focused
+                && self.spec.caret_visible
                 && sel.is_empty()
                 && self.spec.cursor_offset >= self.spec.doc_range.start
                 && self.spec.cursor_offset <= self.spec.doc_range.end
@@ -1683,7 +1779,7 @@ impl Element for RichLineElement {
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         bounds: Bounds<Pixels>,
-        _: &mut Option<WrappedLine>,
+        _: &mut Self::RequestLayoutState,
         prepaint: &mut RichLinePrepaint,
         window: &mut Window,
         cx: &mut App,
@@ -2085,9 +2181,10 @@ impl MarkdownEditor {
                 cursor_offset: self.cursor_offset(),
                 marked_range: self.marked_range.clone(),
                 is_focused,
+                caret_visible: self.caret_visible,
                 caret_color: p.caret,
                 selection_color: p.selection_bg,
-                find_matches: self.find_matches.clone(),
+                find_matches: Rc::clone(&self.find_matches),
                 active_find_range,
                 paint_cache: self.paint_cache.clone(),
             },
@@ -2134,9 +2231,10 @@ impl MarkdownEditor {
                 cursor_offset: self.cursor_offset(),
                 marked_range: self.marked_range.clone(),
                 is_focused,
+                caret_visible: self.caret_visible,
                 caret_color: p.caret,
                 selection_color: p.selection_bg,
-                find_matches: self.find_matches.clone(),
+                find_matches: Rc::clone(&self.find_matches),
                 active_find_range,
                 paint_cache: self.paint_cache.clone(),
             },
@@ -2281,9 +2379,10 @@ impl MarkdownEditor {
                 cursor_offset: self.cursor_offset(),
                 marked_range: self.marked_range.clone(),
                 is_focused,
+                caret_visible: self.caret_visible,
                 caret_color: p.caret,
                 selection_color: p.selection_bg,
-                find_matches: self.find_matches.clone(),
+                find_matches: Rc::clone(&self.find_matches),
                 active_find_range,
                 paint_cache: self.paint_cache.clone(),
             },
@@ -2313,7 +2412,8 @@ impl MarkdownEditor {
 
     fn render_source_mode(&mut self, is_focused: bool) -> gpui::Div {
         let p = &self.theme.palette;
-        let base_fs = (self.settings.appearance.font_size as f32 - 2.0).max(12.5);
+        let zoom = self.settings.view.zoom_level.clamp(0.7, 1.5);
+        let base_fs = ((self.settings.appearance.font_size as f32 - 2.0).max(12.5)) * zoom;
         let cursor = self.cursor_offset();
         let (active_line_num, _) = line_col_at(&self.content, cursor);
         let mono = self.mono_font();
@@ -2323,11 +2423,11 @@ impl MarkdownEditor {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px((self.settings.appearance.content_width as f32 + 120.0).max(860.0)))
+            .max_w(px(((self.settings.appearance.content_width as f32 + 120.0).max(860.0)) * zoom))
             .mx_auto()
-            .px(px(28.0))
-            .pt(px(24.0))
-            .pb(px(260.0));
+            .px(px(28.0 * zoom))
+            .pt(px(24.0 * zoom))
+            .pb(px(260.0 * zoom));
 
         let mut pos = 0usize;
         for (idx, line) in self.content.split('\n').enumerate() {
@@ -2345,11 +2445,11 @@ impl MarkdownEditor {
                 .when(is_active, |d| d.bg(p.surface))
                 .child(
                     div()
-                        .w(px(44.0))
+                        .w(px(44.0 * zoom))
                         .flex_shrink_0()
-                        .pr(px(12.0))
+                        .pr(px(12.0 * zoom))
                         .text_right()
-                        .text_size(px(11.5))
+                        .text_size(px(11.5 * zoom))
                         .line_height(px(base_fs * 1.62))
                         .text_color(if is_active { p.text } else { p.muted.opacity(0.6) })
                         .child(format!("{}", line_num)),
@@ -2373,13 +2473,15 @@ impl MarkdownEditor {
 
     fn render_wysiwyg_mode(&mut self, is_focused: bool, cx: &mut Context<Self>) -> gpui::Div {
         let p = self.theme.palette;
-        let base_fs = self.settings.appearance.font_size as f32;
+        let zoom = self.settings.view.zoom_level.clamp(0.7, 1.5);
+        let base_fs = (self.settings.appearance.font_size as f32) * zoom;
         let base_lh = self.settings.appearance.line_height;
-        let content_w = self.settings.appearance.content_width as f32;
+        let content_w = (self.settings.appearance.content_width as f32) * zoom;
         let cursor = self.cursor_offset();
         let auto_num = self.settings.editor.auto_numbering;
         let show_fence_ln = self.settings.editor.show_line_numbers_for_fence;
-        let blocks = self.cached_blocks.clone();
+        let blocks = Rc::clone(&self.cached_blocks);
+        let outline = Rc::clone(&self.cached_outline);
 
         let mut column = div()
             .flex()
@@ -2387,9 +2489,9 @@ impl MarkdownEditor {
             .w_full()
             .max_w(px(content_w))
             .mx_auto()
-            .px(px(48.0))
-            .pt(px(36.0))
-            .pb(px(300.0));
+            .px(px(48.0 * zoom))
+            .pt(px(36.0 * zoom))
+            .pb(px(300.0 * zoom));
 
         for (block_idx, block) in blocks.iter().enumerate() {
             let active = block.contains_cursor(cursor);
@@ -2643,7 +2745,7 @@ impl MarkdownEditor {
                     let code_str = self.content[code_range.clone()].to_string();
                     let copy_str = code_str.clone();
                     let mono = self.mono_font();
-                    let code_fs = (base_fs - 2.0).max(12.5);
+                    let code_fs = ((self.settings.appearance.font_size as f32 - 2.0).max(12.5)) * zoom;
                     let highlighted = highlight_code_lines(
                         &code_str,
                         lang,
@@ -2749,11 +2851,11 @@ impl MarkdownEditor {
                             if show_fence_ln {
                                 row = row.child(
                                     div()
-                                        .w(px(32.0))
+                                        .w(px(32.0 * zoom))
                                         .flex_shrink_0()
-                                        .pr(px(10.0))
+                                        .pr(px(10.0 * zoom))
                                         .text_right()
-                                        .text_size(px(11.0))
+                                        .text_size(px(11.0 * zoom))
                                         .line_height(px(code_fs * 1.56))
                                         .text_color(p.muted.opacity(0.55))
                                         .child(format!("{}", idx + 1)),
@@ -2774,20 +2876,25 @@ impl MarkdownEditor {
                 DocBlock::MathBlock { range, latex_range } => {
                     let latex = &self.content[latex_range.clone()];
                     let ink_hex = color_to_css_hex(p.heading);
-                    let rendered = render_latex(latex, &ink_hex, (base_fs * 1.35).max(20.0), true);
+                    let unzoomed_fs = ((self.settings.appearance.font_size as f32) * 1.35).max(20.0);
+                    let rendered = render_latex(latex, &ink_hex, unzoomed_fs, true);
                     let start = range.start;
 
                     let preview = match rendered {
-                        Ok(g) => div()
-                            .w_full()
-                            .flex()
-                            .justify_center()
-                            .py(px(12.0))
-                            .child(
-                                img(g.image)
-                                    .w(px(g.logical_width.min(content_w - 80.0)))
-                                    .h(px(g.logical_height)),
-                            ),
+                        Ok(g) => {
+                            let w = (g.logical_width * zoom).min((content_w - 80.0 * zoom).max(120.0));
+                            let scale = if g.logical_width > 0.0 {
+                                w / g.logical_width
+                            } else {
+                                zoom
+                            };
+                            div()
+                                .w_full()
+                                .flex()
+                                .justify_center()
+                                .py(px(12.0 * zoom))
+                                .child(img(g.image).w(px(w)).h(px(g.logical_height * scale)))
+                        }
                         Err(err) => div()
                             .w_full()
                             .py(px(8.0))
@@ -2860,17 +2967,18 @@ impl MarkdownEditor {
 
                     let diagram_box = match rendered {
                         Ok(g) => {
-                            let max_w = (content_w - 110.0).max(240.0);
-                            let scale = if g.logical_width > max_w {
+                            let max_w = (content_w - 110.0 * zoom).max(240.0);
+                            let desired_w = g.logical_width * zoom;
+                            let scale = if desired_w > max_w {
                                 max_w / g.logical_width
                             } else {
-                                1.0
+                                zoom
                             };
                             div()
                                 .w_full()
                                 .flex()
                                 .justify_center()
-                                .py(px(8.0))
+                                .py(px(8.0 * zoom))
                                 .child(
                                     img(g.image)
                                         .w(px(g.logical_width * scale))
@@ -3165,7 +3273,7 @@ impl MarkdownEditor {
                             is_focused,
                         ))
                     } else {
-                        let headings = extract_outline(&self.content);
+                        let headings = &outline;
                         let mut card = div()
                             .w_full()
                             .my(px(12.0))
@@ -3431,6 +3539,22 @@ impl MarkdownEditor {
 
 impl Render for MarkdownEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::renderers::drain_evicted_images(window);
+
+        // Advance smooth cubic ease-out scroll animation synchronized to display refresh
+        if let Some((start_y, target_y, started, duration)) = self.scroll_anim {
+            let t = (started.elapsed().as_secs_f32() / duration.max(0.01)).clamp(0.0, 1.0);
+            let eased = 1.0 - (1.0 - t).powi(3);
+            let y = start_y + (target_y - start_y) * eased;
+            let cur = self.scroll_handle.offset();
+            self.scroll_handle.set_offset(point(cur.x, px(y)));
+            if t >= 1.0 {
+                self.scroll_anim = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
+
         let is_focused = self.focus_handle.is_focused(window);
         let bg = self.theme.palette.bg;
 
@@ -3448,6 +3572,10 @@ impl Render for MarkdownEditor {
             .bg(bg)
             .overflow_y_scroll()
             .track_scroll(&self.scroll_handle)
+            .on_scroll(cx.listener(|this, _, _, _| {
+                // Immediately yield programmatic scroll animation when user scrolls manually
+                this.scroll_anim = None;
+            }))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::on_backspace))
             .on_action(cx.listener(Self::on_delete))

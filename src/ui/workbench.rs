@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, PathPromptOptions, Pixels, Point,
-    Window, WindowAppearance, div, prelude::*, px,
+    Animation, AnimationExt, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    PathPromptOptions, Pixels, Point, Window, WindowAppearance, div, ease_out_quint, prelude::*, px,
 };
 
 use crate::core::export::{build_theme_export_css, export_html_file, render_markdown_to_html_fragment};
@@ -26,13 +26,15 @@ use crate::core::welcome::{MARKDOWN_REFERENCE_DOC, WELCOME_DOC_CONTENT};
 use crate::editor::{EditorEvent, MarkdownEditor};
 use crate::i18n::{ResolvedLang, tr};
 use crate::themes::{ResolvedTheme, resolve_theme};
+use crate::ui::icons::sp;
 use crate::ui::menus::{
     CloseOverlay, FileExport, FileNew, FileOpen, FileOpenFolder, FileSave, FileSaveAs,
     FormatCjkSpacing, OpenCommandPalette, OpenFind, OpenFindReplace, OpenGlobalSearch,
     OpenPreferences, OpenQuickOpen, OpenReferenceDoc, OpenWelcomeDoc, SetLangEn, SetLangZh,
     TabClose, ThemeGithub, ThemeGothic, ThemeNewsprint, ThemeNight, ThemePastel, ThemePixyll,
     ThemeWhitey, ToggleDetailPanel, ToggleFocusMode, ToggleSidebar, ToggleSourceMode,
-    ToggleSplitView, ToggleToolbar, ToggleTypewriterMode, ToggleZenMode, apply_native_menus,
+    ToggleSplitView, ToggleToolbar, ToggleTypewriterMode, ToggleZenMode, ZoomIn, ZoomOut,
+    ZoomReset, apply_native_menus,
 };
 use crate::ui::text_field::{TextField, TextFieldEvent};
 
@@ -146,6 +148,7 @@ pub struct JotWorkbench {
     pub find_regex: bool,
 
     pub settings_modal: Option<SettingsSection>,
+    pub confirm_reset_settings: bool,
     pub copied_config_path: bool,
     pub assets_folder_input: Entity<TextField>,
     pub export_modal: bool,
@@ -157,6 +160,7 @@ pub struct JotWorkbench {
     pub wordcount_popover: bool,
     pub toast: Option<String>,
     toast_seq: u64,
+    theme_cache_dirty: bool,
 }
 
 impl Focusable for JotWorkbench {
@@ -225,6 +229,12 @@ impl JotWorkbench {
                 this.focus_active_editor(window, cx);
                 cx.notify();
             }
+            TextFieldEvent::ArrowUp => {
+                this.with_active_editor(cx, |ed, cx| ed.find_next(true, cx));
+            }
+            TextFieldEvent::ArrowDown => {
+                this.with_active_editor(cx, |ed, cx| ed.find_next(false, cx));
+            }
         })
         .detach();
 
@@ -261,6 +271,24 @@ impl JotWorkbench {
                     this.palette_mode = None;
                     this.focus_active_editor(window, cx);
                     cx.notify();
+                }
+                TextFieldEvent::ArrowUp => {
+                    let count = this.palette_item_count(cx);
+                    if count > 0 {
+                        this.palette_selected = if this.palette_selected == 0 {
+                            count - 1
+                        } else {
+                            this.palette_selected - 1
+                        };
+                        cx.notify();
+                    }
+                }
+                TextFieldEvent::ArrowDown => {
+                    let count = this.palette_item_count(cx);
+                    if count > 0 {
+                        this.palette_selected = (this.palette_selected + 1) % count;
+                        cx.notify();
+                    }
                 }
             },
         )
@@ -330,6 +358,7 @@ impl JotWorkbench {
             find_case: false,
             find_regex: false,
             settings_modal: None,
+            confirm_reset_settings: false,
             copied_config_path: false,
             assets_folder_input,
             export_modal: false,
@@ -341,6 +370,7 @@ impl JotWorkbench {
             wordcount_popover: false,
             toast: None,
             toast_seq: 0,
+            theme_cache_dirty: false,
         };
 
         wb.apply_colors_to_fields(cx);
@@ -1033,6 +1063,11 @@ impl JotWorkbench {
         self.split_open = !self.split_open;
         if self.split_open {
             self.sync_split_editor(cx);
+        } else {
+            // Release duplicate buffer memory when closing Split View
+            self.split_editor.update(cx, |ed, cx| {
+                ed.set_content_external(String::new(), None, cx);
+            });
         }
         cx.notify();
     }
@@ -1181,8 +1216,64 @@ impl JotWorkbench {
         self.set_appearance_mode(next, cx);
     }
 
+    pub fn zoom_level(&self) -> f32 {
+        self.settings.view.zoom_level.clamp(0.7, 1.5)
+    }
+
+    pub fn set_zoom_level(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        let snapped = (zoom.clamp(0.7, 1.5) * 100.0).round() / 100.0;
+        if (self.settings.view.zoom_level - snapped).abs() < 0.001 {
+            return;
+        }
+        self.settings.view.zoom_level = snapped;
+        self.persist_and_sync_settings(cx);
+        let pct = format!("{}%", (snapped * 100.0).round() as u32);
+        self.show_toast(&pct, cx);
+    }
+
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        self.set_zoom_level(self.zoom_level() + 0.1, cx);
+    }
+
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        self.set_zoom_level(self.zoom_level() - 0.1, cx);
+    }
+
+    pub fn zoom_reset(&mut self, cx: &mut Context<Self>) {
+        self.set_zoom_level(1.0, cx);
+    }
+
+    pub fn reset_to_defaults(&mut self, cx: &mut Context<Self>) {
+        let recent_files = self.settings.files.recent_files.clone();
+        let recent_folders = self.settings.files.recent_folders.clone();
+        let last_folder = self.settings.files.last_folder.clone();
+
+        let mut defaults = AppSettings::default();
+        defaults.files.recent_files = recent_files;
+        defaults.files.recent_folders = recent_folders;
+        defaults.files.last_folder = last_folder;
+
+        self.settings = defaults;
+        self.lang = ResolvedLang::resolve(&self.settings.general.language);
+        self.confirm_reset_settings = false;
+        self.theme_cache_dirty = true;
+
+        let default_assets = self.settings.files.image_assets_folder.clone();
+        self.assets_folder_input.update(cx, |tf, cx| {
+            tf.set_text(default_assets, cx);
+        });
+        self.update_field_placeholders(cx);
+        self.persist_and_sync_settings(cx);
+        self.refresh_file_tree(cx);
+        self.show_toast(tr(self.lang, "toast.resetDefaults"), cx);
+    }
+
     fn refresh_theme(&mut self, cx: &mut Context<Self>) {
-        self.theme = resolve_theme(&self.settings.appearance, self.system_dark);
+        let next = resolve_theme(&self.settings.appearance, self.system_dark);
+        if next.id != self.theme.id || next.is_dark != self.theme.is_dark {
+            self.theme_cache_dirty = true;
+        }
+        self.theme = next;
         apply_native_menus(cx, self.lang, self.theme.id);
         self.apply_colors_to_fields(cx);
         for tab in &self.tabs {
@@ -1242,6 +1333,9 @@ impl JotWorkbench {
             PaletteCommand { id: "sidebar", category: "View", label: tr(lang, "menu.sidebar").into(), shortcut: "⌘⇧L" },
             PaletteCommand { id: "detail", category: "View", label: tr(lang, "menu.detail").into(), shortcut: "⌘⇧1" },
             PaletteCommand { id: "toolbar", category: "View", label: tr(lang, "menu.toolbar").into(), shortcut: "" },
+            PaletteCommand { id: "zoom:in", category: "View", label: tr(lang, "menu.zoomIn").into(), shortcut: "⌘=" },
+            PaletteCommand { id: "zoom:out", category: "View", label: tr(lang, "menu.zoomOut").into(), shortcut: "⌘-" },
+            PaletteCommand { id: "zoom:reset", category: "View", label: tr(lang, "menu.zoomReset").into(), shortcut: "⌘⇧0" },
             PaletteCommand { id: "cjk", category: "Edit", label: tr(lang, "menu.cjkSpacing").into(), shortcut: "" },
             PaletteCommand { id: "table", category: "Insert", label: tr(lang, "menu.table").into(), shortcut: "⌘⌥T" },
             PaletteCommand { id: "fence", category: "Insert", label: tr(lang, "menu.codeFence").into(), shortcut: "⌘⌥C" },
@@ -1298,6 +1392,15 @@ impl JotWorkbench {
             .collect()
     }
 
+    fn palette_item_count(&self, cx: &Context<Self>) -> usize {
+        let query = self.palette_input.read(cx).text().trim().to_lowercase();
+        match self.palette_mode {
+            Some(PaletteMode::Commands) => self.filtered_commands(&query).len(),
+            Some(PaletteMode::QuickOpen) => self.filtered_quick_open_files(&query).len(),
+            None => 0,
+        }
+    }
+
     fn submit_palette_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.palette_input.read(cx).text().trim().to_lowercase();
         match self.palette_mode {
@@ -1339,6 +1442,9 @@ impl JotWorkbench {
             "sidebar" => self.toggle_sidebar(cx),
             "detail" => self.toggle_detail_panel(cx),
             "toolbar" => self.toggle_toolbar(cx),
+            "zoom:in" => self.zoom_in(cx),
+            "zoom:out" => self.zoom_out(cx),
+            "zoom:reset" => self.zoom_reset(cx),
             "cjk" => self.with_active_editor(cx, |ed, cx| ed.cmd_cjk_spacing(cx)),
             "table" => self.with_active_editor(cx, |ed, cx| ed.cmd_insert_table(cx)),
             "fence" => self.with_active_editor(cx, |ed, cx| ed.cmd_insert_code_fence(cx)),
@@ -1437,6 +1543,11 @@ fn percent_decode_path(input: &str) -> String {
 
 impl Render for JotWorkbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_rem_size(px(16.0 * self.zoom_level()));
+        if self.theme_cache_dirty {
+            crate::renderers::clear_theme_caches(window);
+            self.theme_cache_dirty = false;
+        }
         let p = self.theme.palette;
         let lang = self.lang;
         let active_editor = self.tabs.get(self.active_tab).map(|t| t.editor.clone());
@@ -1474,6 +1585,9 @@ impl Render for JotWorkbench {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleDetailPanel, _, cx| this.toggle_detail_panel(cx)))
             .on_action(cx.listener(|this, _: &ToggleToolbar, _, cx| this.toggle_toolbar(cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_in(cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_out(cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom_reset(cx)))
             .on_action(cx.listener(|this, _: &OpenFind, window, cx| this.open_find_bar(false, window, cx)))
             .on_action(cx.listener(|this, _: &OpenFindReplace, window, cx| this.open_find_bar(true, window, cx)))
             .on_action(cx.listener(|this, _: &OpenGlobalSearch, window, cx| {
@@ -1493,7 +1607,10 @@ impl Render for JotWorkbench {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
-                if this.settings_modal.is_some()
+                if this.confirm_reset_settings {
+                    this.confirm_reset_settings = false;
+                    cx.notify();
+                } else if this.settings_modal.is_some()
                     || this.export_modal
                     || this.palette_mode.is_some()
                     || this.slash_menu.is_some()
@@ -1502,6 +1619,7 @@ impl Render for JotWorkbench {
                     || this.find_open
                 {
                     this.settings_modal = None;
+                    this.confirm_reset_settings = false;
                     this.export_modal = false;
                     this.palette_mode = None;
                     this.slash_menu = None;
@@ -1592,8 +1710,8 @@ impl Render for JotWorkbench {
                     .flex_col()
                     .child(
                         div()
-                            .px(px(12.0))
-                            .py(px(4.0))
+                            .px(sp(12.0))
+                            .py(sp(4.0))
                             .bg(p.sidebar_bg)
                             .border_b_1()
                             .border_color(p.border)
@@ -1601,14 +1719,14 @@ impl Render for JotWorkbench {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .text_size(px(11.5))
+                            .text_size(sp(11.5))
                             .text_color(p.muted)
                             .child(tr(lang, "app.splitPane"))
                             .child(
                                 div()
                                     .id("split-close-btn")
-                                    .px(px(6.0))
-                                    .rounded(px(4.0))
+                                    .px(sp(6.0))
+                                    .rounded(sp(4.0))
                                     .hover(|s| s.bg(p.surface_hover).text_color(p.text))
                                     .cursor_pointer()
                                     .child(tr(lang, "app.closeSplit"))
@@ -1652,15 +1770,15 @@ impl Render for JotWorkbench {
                 div()
                     .id("zen-exit-pill")
                     .absolute()
-                    .top(px(12.0))
-                    .right(px(16.0))
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(6.0))
+                    .top(sp(12.0))
+                    .right(sp(16.0))
+                    .px(sp(10.0))
+                    .py(sp(5.0))
+                    .rounded(sp(6.0))
                     .bg(p.surface)
                     .border_1()
                     .border_color(p.border)
-                    .text_size(px(11.5))
+                    .text_size(sp(11.5))
                     .text_color(p.muted)
                     .opacity(0.25)
                     .hover(|s| s.opacity(1.0).text_color(p.text))
@@ -1697,25 +1815,36 @@ impl Render for JotWorkbench {
             shell = shell.child(self.render_settings_modal(cx));
         }
 
+        if self.confirm_reset_settings {
+            shell = shell.child(self.render_reset_confirm_modal(cx));
+        }
+
         if let Some(msg) = &self.toast {
+            let seq = self.toast_seq;
             shell = shell.child(
                 div()
                     .absolute()
-                    .bottom(px(36.0))
+                    .bottom(sp(36.0))
                     .left_0()
                     .right_0()
                     .flex()
                     .justify_center()
                     .child(
                         div()
-                            .px(px(14.0))
-                            .py(px(7.0))
-                            .rounded(px(8.0))
+                            .px(sp(14.0))
+                            .py(sp(7.0))
+                            .rounded(sp(8.0))
                             .bg(p.heading)
                             .text_color(p.bg)
-                            .text_size(px(12.5))
+                            .text_size(sp(12.5))
                             .shadow_md()
-                            .child(msg.clone()),
+                            .child(msg.clone())
+                            .with_animation(
+                                ("toast-anim", seq as usize),
+                                Animation::new(Duration::from_millis(160))
+                                    .with_easing(ease_out_quint()),
+                                |el, delta| el.opacity(delta).mb(sp((1.0 - delta) * 8.0)),
+                            ),
                     ),
             );
         }

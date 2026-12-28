@@ -27,6 +27,7 @@ struct MathCacheKey {
 struct BoundedMathCache {
     map: HashMap<MathCacheKey, Result<RenderedGraphic, String>>,
     order: VecDeque<MathCacheKey>,
+    evicted: Vec<Arc<RenderImage>>,
     capacity: usize,
 }
 
@@ -35,6 +36,7 @@ impl BoundedMathCache {
         Self {
             map: HashMap::new(),
             order: VecDeque::new(),
+            evicted: Vec::new(),
             capacity,
         }
     }
@@ -46,20 +48,48 @@ impl BoundedMathCache {
     fn insert(&mut self, key: MathCacheKey, val: Result<RenderedGraphic, String>) {
         if !self.map.contains_key(&key) {
             if self.order.len() >= self.capacity
-                && let Some(evicted) = self.order.pop_front()
+                && let Some(old_key) = self.order.pop_front()
+                && let Some(Ok(old)) = self.map.remove(&old_key)
             {
-                self.map.remove(&evicted);
+                self.evicted.push(old.image);
             }
             self.order.push_back(key.clone());
+        } else if let Some(Ok(old)) = self.map.get(&key) {
+            self.evicted.push(old.image.clone());
         }
         self.map.insert(key, val);
+    }
+
+    fn clear_all(&mut self) -> Vec<Arc<RenderImage>> {
+        let mut imgs = std::mem::take(&mut self.evicted);
+        for (_, entry) in self.map.drain() {
+            if let Ok(g) = entry {
+                imgs.push(g.image);
+            }
+        }
+        self.order.clear();
+        imgs
     }
 }
 
 static MATH_CACHE: OnceLock<Mutex<BoundedMathCache>> = OnceLock::new();
 
 fn cache() -> &'static Mutex<BoundedMathCache> {
-    MATH_CACHE.get_or_init(|| Mutex::new(BoundedMathCache::new(64)))
+    MATH_CACHE.get_or_init(|| Mutex::new(BoundedMathCache::new(24)))
+}
+
+pub fn drain_evicted() -> Vec<Arc<RenderImage>> {
+    cache()
+        .lock()
+        .map(|mut g| std::mem::take(&mut g.evicted))
+        .unwrap_or_default()
+}
+
+pub fn clear_cache() -> Vec<Arc<RenderImage>> {
+    cache()
+        .lock()
+        .map(|mut g| g.clear_all())
+        .unwrap_or_default()
 }
 
 /// Renders LaTeX using pure-Rust RaTeX (with embedded KaTeX fonts) into a GPU `RenderImage`.
@@ -87,7 +117,7 @@ pub fn render_latex(
         return hit;
     }
 
-    let dpr = 2.0f32;
+    let dpr = 1.75f32;
     let result = render_latex_uncached(trimmed, color_hex, font_size, display, dpr);
 
     if let Ok(mut guard) = cache().lock() {

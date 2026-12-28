@@ -1,5 +1,5 @@
 use gpui::{App, RenderImage};
-use image::Frame;
+use image::{Frame, imageops::FilterType};
 use smallvec::SmallVec;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use crate::renderers::math::RenderedGraphic;
 struct BoundedImageCache {
     map: HashMap<PathBuf, Result<RenderedGraphic, String>>,
     order: VecDeque<PathBuf>,
+    evicted: Vec<Arc<RenderImage>>,
     capacity: usize,
 }
 
@@ -18,6 +19,7 @@ impl BoundedImageCache {
         Self {
             map: HashMap::new(),
             order: VecDeque::new(),
+            evicted: Vec::new(),
             capacity,
         }
     }
@@ -29,11 +31,14 @@ impl BoundedImageCache {
     fn insert(&mut self, key: PathBuf, val: Result<RenderedGraphic, String>) {
         if !self.map.contains_key(&key) {
             if self.order.len() >= self.capacity
-                && let Some(evicted) = self.order.pop_front()
+                && let Some(old_key) = self.order.pop_front()
+                && let Some(Ok(old)) = self.map.remove(&old_key)
             {
-                self.map.remove(&evicted);
+                self.evicted.push(old.image);
             }
             self.order.push_back(key.clone());
+        } else if let Some(Ok(old)) = self.map.get(&key) {
+            self.evicted.push(old.image.clone());
         }
         self.map.insert(key, val);
     }
@@ -42,7 +47,14 @@ impl BoundedImageCache {
 static IMAGE_CACHE: OnceLock<Mutex<BoundedImageCache>> = OnceLock::new();
 
 fn cache() -> &'static Mutex<BoundedImageCache> {
-    IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageCache::new(32)))
+    IMAGE_CACHE.get_or_init(|| Mutex::new(BoundedImageCache::new(12)))
+}
+
+pub fn drain_evicted() -> Vec<Arc<RenderImage>> {
+    cache()
+        .lock()
+        .map(|mut g| std::mem::take(&mut g.evicted))
+        .unwrap_or_default()
 }
 
 pub fn resolve_image_path(url: &str, doc_path: Option<&str>) -> Option<PathBuf> {
@@ -93,9 +105,15 @@ fn load_local_image_uncached(path: &Path, cx: &App) -> Result<RenderedGraphic, S
         });
     }
 
-    let mut rgba = image::load_from_memory(&bytes)
-        .map_err(|e| format!("Decode image failed: {}", e))?
-        .to_rgba8();
+    let dyn_img = image::load_from_memory(&bytes)
+        .map_err(|e| format!("Decode image failed: {}", e))?;
+    let (orig_w, orig_h) = (dyn_img.width(), dyn_img.height());
+    // Cap decoded raster at 1920px max edge so huge 4K/8K photos never spike memory.
+    let mut rgba = if orig_w > 1920 || orig_h > 1920 {
+        dyn_img.resize(1920, 1920, FilterType::Triangle).to_rgba8()
+    } else {
+        dyn_img.to_rgba8()
+    };
     let (w, h) = rgba.dimensions();
     for pixel in rgba.chunks_exact_mut(4) {
         pixel.swap(0, 2);
