@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use async_channel::{Receiver, Sender};
+use async_channel::Sender;
 use gpui::{
     Animation, AnimationExt, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
     PathPromptOptions, Pixels, Point, Window, WindowAppearance, div, ease_out_quint, prelude::*, px,
@@ -172,7 +172,6 @@ impl Focusable for JotWorkbench {
 impl JotWorkbench {
     pub fn new(
         initial_files: Vec<PathBuf>,
-        open_rx: Receiver<Vec<String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -397,29 +396,6 @@ impl JotWorkbench {
             wb.open_virtual_tab("Welcome.md", WELCOME_DOC_CONTENT, window, cx);
         }
 
-        // Listen for live macOS Finder Open-With events
-        cx.spawn_in(window, async move |weak, cx| {
-            while let Ok(urls) = open_rx.recv().await {
-                let _ = cx.update(|window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        for raw in urls {
-                            let cleaned = raw
-                                .strip_prefix("file://")
-                                .map(percent_decode_path)
-                                .unwrap_or(raw);
-                            let p = PathBuf::from(&cleaned);
-                            if p.is_dir() {
-                                this.open_workspace_folder(p, cx);
-                            } else if p.is_file() {
-                                this.open_file_path(&cleaned, window, cx);
-                            }
-                        }
-                    });
-                });
-            }
-        })
-        .detach();
-
         // Listen for workspace directory watcher events
         cx.spawn(async move |weak, cx| {
             while watch_rx.recv().await.is_ok() {
@@ -597,6 +573,32 @@ impl JotWorkbench {
         );
     }
 
+    /// Opens files or folders delivered by the OS (Finder double-click, Open With, Dock drop).
+    /// Dismisses blocking modals so the opened document is immediately visible.
+    pub fn open_external_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_modal = None;
+        self.confirm_reset_settings = false;
+        self.export_modal = false;
+        self.palette_mode = None;
+        self.slash_menu = None;
+        self.context_menu = None;
+
+        for p in paths {
+            if p.is_dir() {
+                self.open_workspace_folder(p, cx);
+            } else if p.is_file() {
+                let path_str = p.to_string_lossy().to_string();
+                self.open_file_path(&path_str, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     pub fn open_file_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(idx) = self.tabs.iter().position(|t| t.path.as_deref() == Some(path)) {
             self.active_tab = idx;
@@ -609,12 +611,13 @@ impl JotWorkbench {
         }
         match read_text_file(path) {
             Ok(res) => {
-                // Replace unmodified single empty Untitled tab
-                let replace_empty = self.tabs.len() == 1
+                // Replace unmodified single empty Untitled or default Welcome virtual tab
+                let replace_placeholder = self.tabs.len() == 1
                     && self.tabs[0].path.is_none()
                     && !self.tabs[0].dirty
-                    && self.tabs[0].editor.read(cx).content().is_empty();
-                if replace_empty {
+                    && (self.tabs[0].title == "Welcome.md"
+                        || self.tabs[0].editor.read(cx).content().is_empty());
+                if replace_placeholder {
                     self.tabs.clear();
                 }
 
@@ -1517,28 +1520,6 @@ impl JotWorkbench {
         })
         .detach();
     }
-}
-
-fn percent_decode_path(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Ok(hi), Ok(lo)) = (
-                u8::from_str_radix(&input[i + 1..i + 2], 16),
-                u8::from_str_radix(&input[i + 2..i + 3], 16),
-            )
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 impl Render for JotWorkbench {
