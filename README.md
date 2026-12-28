@@ -33,4 +33,4 @@ cd src-tauri && cargo test
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+ [MIT License](LICENSE).
