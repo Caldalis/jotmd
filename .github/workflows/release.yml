@@ -10,78 +10,98 @@ permissions:
   contents: write
 
 jobs:
-  publish-tauri:
+  build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
-          - platform: macos-latest
-            args: '--target x86_64-apple-darwin'
-          - platform: windows-latest
-            args: ''
-          - platform: ubuntu-22.04
-            args: ''
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            arch: aarch64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            arch: x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            arch: x64
 
-    runs-on: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+      - name: Install Linux GPU & desktop dependencies
+        if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: 'pnpm'
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev pkg-config
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.target }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Run unit tests
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test
 
-      - name: Run frontend & Rust tests
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Package macOS DMG & App archive
+        if: matrix.os == 'macos-latest'
         run: |
-          pnpm test
-          cargo test --manifest-path src-tauri/Cargo.toml
+          chmod +x packaging/macos/bundle.sh
+          CREATE_DMG=1 ./packaging/macos/bundle.sh ${{ matrix.target }}
+          tar -czf bundle/macos/JotMD_${{ matrix.arch }}.app.tar.gz -C bundle/macos JotMD.app
+        shell: bash
 
-      - name: Build and upload Tauri release bundles
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Package Windows archive
+        if: matrix.os == 'windows-latest'
+        run: |
+          mkdir -p bundle/windows
+          cp target/${{ matrix.target }}/release/jotmd.exe bundle/windows/JotMD.exe
+          7z a bundle/windows/JotMD_windows_${{ matrix.arch }}.zip ./bundle/windows/JotMD.exe
+        shell: bash
+
+      - name: Package Linux archive
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          mkdir -p bundle/linux
+          cp target/${{ matrix.target }}/release/jotmd bundle/linux/jotmd
+          tar -czf bundle/linux/JotMD_linux_${{ matrix.arch }}.tar.gz -C bundle/linux jotmd
+        shell: bash
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: 'JotMD v__VERSION__'
-          releaseBody: |
-            ## JotMD v__VERSION__
+          name: jotmd-${{ matrix.target }}
+          path: |
+            bundle/macos/*.dmg
+            bundle/macos/*.tar.gz
+            bundle/windows/*.zip
+            bundle/linux/*.tar.gz
 
-            Ultra-low-memory, Rust-powered seamless WYSIWYG Markdown editor for macOS, Windows, and Linux.
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
 
-            ### Downloads
-            - **macOS (Apple Silicon)**: `*_aarch64.dmg`
-            - **macOS (Intel)**: `*_x64.dmg`
-            - **Windows (x64)**: `*_x64-setup.exe` / `*_x64_en-US.msi`
-            - **Linux (x64)**: `*.AppImage` / `*.deb` / `*.rpm`
-          releaseDraft: false
-          prerelease: false
-          args: ${{ matrix.args }}
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

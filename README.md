@@ -1,36 +1,33 @@
 # JotMD
 
-An ultra-low-memory, Rust-powered seamless **WYSIWYG Markdown editor** — built with **Rust + Tauri v2 + TypeScript + React + ProseMirror + CodeMirror 6**.
+A **100% pure-Rust, GPU-accelerated** seamless **WYSIWYG Markdown desktop editor** — zero WebView, zero JavaScript runtime, ultra-low memory footprint, and native 120Hz typography.
 
-## Highlights
+## Architecture
 
-- **Ultra-Low Memory Native Architecture (Rust + OS WebView)**: Zero bundled Chromium; heavy file I/O, atomic saves, directory watching (`notify`), workspace full-text search (`walkdir` + `regex`), TOML preferences (`~/.config/jotmd/settings.toml`), CJK/Latin word counting, local snapshot history, and native application menus all run natively in Rust.
-- **Seamless Live-Preview WYSIWYG Editing**: Single-pane instant rendering with cursor-aware syntax expansion (`**bold**`, `*italic*`, ~~strike~~, ==highlight==, `code`, `[links](url)`, `$math$`, headings, quotes, lists, interactive checkboxes) + instant `Cmd/Ctrl + /` **Source Code Mode** toggle on the same buffer.
-- **Rich Interactive Blocks**:
-  - Visual interactive **Table Editor** with direct cell editing, `Tab` navigation, and floating alignment/row/column toolbar
-  - **KaTeX Math** (inline `$...$` and display `$$...$$` with live preview while editing)
-  - Lazy-loaded **Mermaid Diagrams** with theme-aware SVG rendering and click-to-edit live preview
-  - **Syntax-Highlighted Code Fences** with language selector, line numbers, and one-click copy
-  - **GitHub Callout Alerts** (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), YAML Front Matter card, live `[TOC]`, local image paste/drag-drop
-- **Full Writing Workbench**: Multi-tab + Split View, Left Sidebar (File Tree + Rust Global Search), Right Detail Panel (Outline, Document Info, Marks, Local History, Links), Focus (`F8`), Typewriter (`F9`), Zen Mode (`Cmd/Ctrl+Shift+Enter`), `/` Slash Menu, `Cmd/Ctrl+Shift+P` Command Palette, `Cmd/Ctrl+Shift+O` Quick Open, **7 Built-in Themes** (`GitHub`, `Night`, `Gothic`, `Newsprint`, `Pixyll`, `Whitey`, `Pastel`), Bilingual UI (中文 / English), and Styled/Plain HTML + Print/PDF Export.
+- **100% Pure Rust + GPUI**: Direct GPU rendering via Metal (macOS), DirectX (Windows), and Vulkan/Blade (Linux) with native OS text shaping, full CJK + IME support, and native menu bar. Zero Electron, zero WebView, zero Node.js.
+- **Native Rust Services**: File tree walking, atomic writes, directory watching (`notify`), workspace full-text regex search (`walkdir` + `regex`), TOML preferences (`~/.config/jotmd/settings.toml`), mixed CJK + Latin statistics, and SHA-256 deduplicated local history snapshots all run in-process with zero IPC overhead.
+- **Pure-Rust Rich Rendering**:
+  - **Mathematics**: Pure-Rust **RaTeX** typesetting engine with embedded KaTeX fonts (theme-aware Light/Dark rendering + live preview while editing)
+  - **Diagrams**: Pure-Rust **`mermaid-rs-renderer`** SVG rendering with active theme colors & click-to-edit live preview
+  - **Code Highlighting**: Pure-Rust **`syntect`** syntax highlighting across 100+ languages with optional line numbers and one-click Copy
+  - **Visual Tables, Alerts & Media**: Interactive GFM tables (`+ Row` / `+ Col` + column alignment), GitHub Callout Alerts (`NOTE`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`), YAML Front Matter cards, live clickable `[TOC]`, interactive task checkboxes, and inline local image rendering
+- **Full Writing Workbench**: Multi-tab + Split View, Left Sidebar (File Tree + Rust Global Search), Right Detail Panel (Outline, Info, Marks, History, Links), Focus Mode (`F8`), Typewriter Mode (`F9`), Zen Mode (`Cmd/Ctrl+Shift+Enter`), Source Code Mode (`Cmd/Ctrl+/`), Find & Replace, `/` Slash Menu, Command Palette (`Cmd/Ctrl+Shift+P`), Quick Open (`Cmd/Ctrl+Shift+O`), **7 Built-in Themes** (`GitHub`, `Night`, `Gothic`, `Newsprint`, `Pixyll`, `Whitey`, `Pastel`), full **Chinese / English** localization, and Styled/Plain HTML + Print/PDF Export.
+
+> Note: The previous Tauri v2 + TypeScript edition is preserved on the `backup/tauri-v1` branch.
 
 ## Development & Build
 
 ```bash
-# Install dependencies
-pnpm install
+# Run the pure-Rust GPU app
+cargo run --release
 
-# Run full Rust + Frontend desktop app in dev mode
-pnpm tauri:dev
+# Run unit tests
+cargo test
 
-# Build optimized native Rust desktop bundle
-pnpm tauri:build
-
-# Run unit tests (TypeScript + Rust)
-pnpm test
-cd src-tauri && cargo test
+# Bundle macOS .app (and optional DMG)
+CREATE_DMG=1 ./packaging/macos/bundle.sh
 ```
 
 ## License
 
- [MIT License](LICENSE).
+[MIT License](LICENSE).
