@@ -6,7 +6,8 @@ use crate::editor::{
     EdHighlight, EdInlineCode, EdInlineMath, EdInsertAlertNote, EdInsertBullet, EdInsertCodeFence,
     EdInsertFrontMatter, EdInsertHr, EdInsertMathBlock, EdInsertMermaid, EdInsertOrdered,
     EdInsertQuote, EdInsertTable, EdInsertTask, EdInsertToc, EdItalic, EdLeft, EdLineEnd,
-    EdLineStart, EdLink, EdMoveLineDown, EdMoveLineUp, EdPaste, EdRedo, EdRight, EdSelectAll,
+    EdLineStart, EdLink, EdMoveLineDown, EdMoveLineUp, EdPageDown, EdPageUp, EdPaste, EdRedo,
+    EdRight, EdSelectAll,
     EdSelectDown, EdSelectLeft, EdSelectRight, EdSelectUp, EdShiftTab, EdStrike, EdTab,
     EdUnderline, EdUndo, EdUp, EdWordLeft, EdWordRight,
 };
@@ -107,6 +108,8 @@ pub fn register_keybindings(cx: &mut App) {
         KeyBinding::new("right", EdRight, Some("MarkdownEditor")),
         KeyBinding::new("up", EdUp, Some("MarkdownEditor")),
         KeyBinding::new("down", EdDown, Some("MarkdownEditor")),
+        KeyBinding::new("pageup", EdPageUp, Some("MarkdownEditor")),
+        KeyBinding::new("pagedown", EdPageDown, Some("MarkdownEditor")),
         KeyBinding::new("shift-left", EdSelectLeft, Some("MarkdownEditor")),
         KeyBinding::new("shift-right", EdSelectRight, Some("MarkdownEditor")),
         KeyBinding::new("shift-up", EdSelectUp, Some("MarkdownEditor")),

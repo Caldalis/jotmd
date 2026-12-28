@@ -136,3 +136,20 @@ fn render_mermaid_uncached(
         logical_height: logical_h.max(24.0),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_welcome_mermaid_svg_pure_rust() {
+        let src = "flowchart LR\n    A[Markdown Buffer] --> B[Pure Rust AST]\n    B --> C[GPUI GPU Renderer]";
+        let parsed = parse_mermaid(src).expect("parse mermaid");
+        let theme = MermaidTheme::modern();
+        let cfg = LayoutConfig::default();
+        let layout = compute_layout(&parsed.graph, &theme, &cfg);
+        let svg = render_svg(&layout, &theme, &cfg);
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("Markdown Buffer"));
+    }
+}

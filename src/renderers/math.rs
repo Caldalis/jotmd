@@ -144,3 +144,16 @@ fn render_latex_uncached(
         logical_height: (h as f32) / dpr,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_welcome_latex_equation_pure_rust() {
+        let expr = r"\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi} \qquad \sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}";
+        let g = render_latex(expr, "#e2e6ea", 22.0, true).expect("RaTeX render failed");
+        assert!(g.logical_width > 100.0);
+        assert!(g.logical_height > 20.0);
+    }
+}

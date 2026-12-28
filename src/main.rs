@@ -37,7 +37,7 @@ fn main() {
         register_keybindings(cx);
         cx.on_action(|_: &AppQuit, cx| cx.quit());
 
-        let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1180.0), px(780.0)), cx);
         let initial_files = cli_files.clone();
         let rx = open_rx.clone();
 

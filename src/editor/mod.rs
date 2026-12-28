@@ -41,6 +41,8 @@ actions!(
         EdRight,
         EdUp,
         EdDown,
+        EdPageUp,
+        EdPageDown,
         EdSelectLeft,
         EdSelectRight,
         EdSelectUp,
@@ -194,11 +196,12 @@ impl MarkdownEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let blocks = parse_blocks(&initial_content);
+        let initial_cursor = initial_cursor_after_frontmatter(&blocks);
         Self {
             focus_handle: cx.focus_handle(),
             scroll_handle: ScrollHandle::new(),
             content: initial_content,
-            selected_range: 0..0,
+            selected_range: initial_cursor..initial_cursor,
             selection_reversed: false,
             marked_range: None,
             preferred_x: None,
@@ -256,13 +259,14 @@ impl MarkdownEditor {
     ) {
         self.content = content;
         self.doc_path = doc_path;
-        self.selected_range = 0..0;
+        self.rebuild_blocks();
+        let start = initial_cursor_after_frontmatter(&self.cached_blocks);
+        self.selected_range = start..start;
         self.selection_reversed = false;
         self.marked_range = None;
         self.preferred_x = None;
         self.undo_stack.clear();
         self.redo_stack.clear();
-        self.rebuild_blocks();
         self.recompute_find_matches();
         cx.notify();
     }
@@ -295,7 +299,66 @@ impl MarkdownEditor {
         self.selected_range = pos..pos;
         self.selection_reversed = false;
         self.preferred_x = None;
+        self.scroll_cursor_into_view(true);
         self.emit_selection(cx);
+        cx.notify();
+    }
+
+    pub fn scroll_cursor_into_view(&self, align_near_top: bool) {
+        let cursor = self.cursor_offset();
+        let viewport = self.scroll_handle.bounds();
+        if viewport.size.height <= px(10.0) {
+            return;
+        }
+        let target_bounds = {
+            let cache = self.paint_cache.borrow();
+            cache
+                .entries
+                .iter()
+                .find(|e| cursor >= e.doc_range.start && cursor <= e.doc_range.end)
+                .map(|e| e.bounds)
+        };
+        let Some(tb) = target_bounds else {
+            return;
+        };
+        let cur = self.scroll_handle.offset();
+        if self.typewriter_mode {
+            let desired_y = viewport.top() + viewport.size.height * 0.45;
+            let delta = desired_y - tb.top();
+            let next_y = (cur.y + delta).min(px(0.0));
+            self.scroll_handle.set_offset(point(cur.x, next_y));
+        } else if align_near_top {
+            let desired_y = viewport.top() + px(64.0);
+            let delta = desired_y - tb.top();
+            let next_y = (cur.y + delta).min(px(0.0));
+            self.scroll_handle.set_offset(point(cur.x, next_y));
+        } else if tb.top() < viewport.top() + px(36.0) {
+            let delta = (viewport.top() + px(48.0)) - tb.top();
+            let next_y = (cur.y + delta).min(px(0.0));
+            self.scroll_handle.set_offset(point(cur.x, next_y));
+        } else if tb.bottom() > viewport.bottom() - px(36.0) {
+            let delta = (viewport.bottom() - px(48.0)) - tb.bottom();
+            let next_y = (cur.y + delta).min(px(0.0));
+            self.scroll_handle.set_offset(point(cur.x, next_y));
+        }
+    }
+
+    fn on_page_up(&mut self, _: &EdPageUp, _: &mut Window, cx: &mut Context<Self>) {
+        let vp = self.scroll_handle.bounds();
+        let step = (vp.size.height * 0.82).max(px(200.0));
+        let cur = self.scroll_handle.offset();
+        let next_y = (cur.y + step).min(px(0.0));
+        self.scroll_handle.set_offset(point(cur.x, next_y));
+        cx.notify();
+    }
+
+    fn on_page_down(&mut self, _: &EdPageDown, _: &mut Window, cx: &mut Context<Self>) {
+        let vp = self.scroll_handle.bounds();
+        let step = (vp.size.height * 0.82).max(px(200.0));
+        let cur = self.scroll_handle.offset();
+        let max_scroll = self.scroll_handle.max_offset().y;
+        let next_y = (cur.y - step).max(-max_scroll);
+        self.scroll_handle.set_offset(point(cur.x, next_y));
         cx.notify();
     }
 
@@ -339,6 +402,7 @@ impl MarkdownEditor {
         self.active_find_idx = Some(next);
         self.selected_range = self.find_matches[next].clone();
         self.selection_reversed = false;
+        self.scroll_cursor_into_view(false);
         self.emit_selection(cx);
         cx.notify();
     }
@@ -752,6 +816,7 @@ impl MarkdownEditor {
                 cx.notify();
             }
             self.preferred_x = Some(pref_x);
+            self.scroll_cursor_into_view(false);
             return;
         }
 
@@ -1628,11 +1693,19 @@ impl Element for RichLineElement {
 
         if let Some(wl) = prepaint.wrapped.take() {
             if !self.spec.display_text.is_empty() {
+                let _ = wl.paint_background(
+                    bounds.origin,
+                    self.spec.line_height,
+                    self.spec.align,
+                    Some(bounds),
+                    window,
+                    cx,
+                );
                 let _ = wl.paint(
                     bounds.origin,
                     self.spec.line_height,
                     self.spec.align,
-                    None,
+                    Some(bounds),
                     window,
                     cx,
                 );
@@ -1651,6 +1724,17 @@ impl Element for RichLineElement {
             });
         }
     }
+}
+
+fn initial_cursor_after_frontmatter(blocks: &[DocBlock]) -> usize {
+    if let Some(DocBlock::FrontMatter { .. }) = blocks.first() {
+        for b in blocks.iter().skip(1) {
+            if !matches!(b, DocBlock::BlankLine { .. }) {
+                return b.range().start;
+            }
+        }
+    }
+    0
 }
 
 fn push_range_quads(
@@ -2446,7 +2530,9 @@ impl MarkdownEditor {
                         let mut pos = range.start;
                         for (idx, line) in self.content[range.clone()].split('\n').enumerate() {
                             let end = pos + line.len();
-                            let runs = if pos >= code_range.start && end <= code_range.end {
+                            let runs = if line.is_empty() {
+                                Vec::new()
+                            } else if pos >= code_range.start && end <= code_range.end {
                                 highlighted
                                     .get(idx.saturating_sub(1))
                                     .cloned()
@@ -3171,6 +3257,8 @@ impl Render for MarkdownEditor {
             .on_action(cx.listener(Self::on_right))
             .on_action(cx.listener(Self::on_up))
             .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_page_up))
+            .on_action(cx.listener(Self::on_page_down))
             .on_action(cx.listener(Self::on_select_left))
             .on_action(cx.listener(Self::on_select_right))
             .on_action(cx.listener(Self::on_select_up))
