@@ -556,7 +556,7 @@ impl Element for FieldTextElement {
 
         let is_empty = content.is_empty();
         let (display_text, color) = if is_empty {
-            (f.placeholder.clone(), f.muted_color)
+            (f.placeholder.clone(), f.muted_color.opacity(0.75))
         } else {
             (content, f.text_color)
         };
@@ -694,7 +694,7 @@ impl Render for TextField {
         let border = if focused {
             self.accent_color
         } else {
-            self.border_color
+            self.border_color.opacity(0.85)
         };
 
         div()
@@ -722,14 +722,14 @@ impl Render for TextField {
             .flex()
             .items_center()
             .w_full()
-            .px(px(8.0))
-            .py(px(4.0))
-            .rounded(px(6.0))
+            .px(px(9.0))
+            .py(px(4.5))
+            .rounded(px(7.0))
             .bg(self.bg_color)
             .border_1()
             .border_color(border)
             .text_size(px(self.font_size_px))
-            .line_height(px(self.font_size_px * 1.45))
+            .line_height(px(self.font_size_px * 1.4))
             .overflow_hidden()
             .child(FieldTextElement { field: cx.entity() })
     }

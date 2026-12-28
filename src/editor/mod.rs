@@ -28,6 +28,7 @@ use crate::renderers::math::render_latex;
 use crate::renderers::mermaid::render_mermaid;
 use crate::renderers::syntax::highlight_code_lines;
 use crate::themes::{HeadingStyle, ResolvedTheme, color_to_css_hex};
+use crate::ui::icons::icon;
 
 actions!(
     editor,
@@ -1727,14 +1728,25 @@ impl Element for RichLineElement {
 }
 
 fn initial_cursor_after_frontmatter(blocks: &[DocBlock]) -> usize {
-    if let Some(DocBlock::FrontMatter { .. }) = blocks.first() {
-        for b in blocks.iter().skip(1) {
-            if !matches!(b, DocBlock::BlankLine { .. }) {
-                return b.range().start;
-            }
+    let skip = if matches!(blocks.first(), Some(DocBlock::FrontMatter { .. })) {
+        1
+    } else {
+        0
+    };
+    let mut first_non_blank = None;
+    for b in blocks.iter().skip(skip) {
+        if matches!(b, DocBlock::BlankLine { .. }) {
+            continue;
+        }
+        if first_non_blank.is_none() {
+            first_non_blank = Some(b.range().start);
+        }
+        if matches!(b, DocBlock::Paragraph { .. }) {
+            // Place at end of paragraph so no inline token at byte 0 auto-expands on open
+            return b.range().end;
         }
     }
-    0
+    first_non_blank.unwrap_or(0)
 }
 
 fn push_range_quads(
@@ -1953,14 +1965,24 @@ impl MarkdownEditor {
         let raw = &self.content[doc_range.clone()];
         let segs = parse_inline_segments(raw);
         let p = &self.theme.palette;
+        let sel = &self.selected_range;
 
         let mut display_text = String::with_capacity(raw.len());
         let mut runs = Vec::new();
-        let mut display_to_doc = if active { None } else { Some(Vec::with_capacity(raw.len() + 1)) };
+        let mut map = Vec::with_capacity(raw.len() + 1);
+        let mut any_hidden = false;
         let mut links = Vec::new();
 
         for seg in segs {
-            if !active && !seg.visible_when_inactive {
+            // Per-span inline expansion: only reveal syntax markers for the specific inline span
+            // that currently contains the cursor or intersects the selection.
+            let span_doc_start = doc_range.start + seg.span_range.start;
+            let span_doc_end = doc_range.start + seg.span_range.end;
+            let span_active =
+                active && is_focused && sel.start <= span_doc_end && sel.end >= span_doc_start;
+            let show_marker = seg.visible_when_inactive || span_active;
+            if !show_marker {
+                any_hidden = true;
                 continue;
             }
             let slice = &raw[seg.raw_range.clone()];
@@ -1971,10 +1993,8 @@ impl MarkdownEditor {
             display_text.push_str(slice);
             let disp_end = display_text.len();
 
-            if let Some(map) = display_to_doc.as_mut() {
-                for b in 0..slice.len() {
-                    map.push(doc_range.start + seg.raw_range.start + b);
-                }
+            for b in 0..slice.len() {
+                map.push(doc_range.start + seg.raw_range.start + b);
             }
 
             if let Some(url) = &seg.style.link_url {
@@ -2040,9 +2060,12 @@ impl MarkdownEditor {
             });
         }
 
-        if let Some(map) = display_to_doc.as_mut() {
+        let display_to_doc = if any_hidden {
             map.push(doc_range.end);
-        }
+            Some(map)
+        } else {
+            None
+        };
 
         let active_find_range = self
             .active_find_idx
@@ -2142,14 +2165,149 @@ impl MarkdownEditor {
         col
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn make_heading_line(
+        &self,
+        doc_range: Range<usize>,
+        content_range: Range<usize>,
+        active: bool,
+        base_color: Hsla,
+        font_size_px: f32,
+        align: TextAlign,
+        is_focused: bool,
+    ) -> RichLineElement {
+        if !active {
+            return self.make_rich_line(
+                content_range,
+                false,
+                base_color,
+                true,
+                font_size_px,
+                1.32,
+                align,
+                is_focused,
+            );
+        }
+        let p = &self.theme.palette;
+        let prefix_len = content_range.start.saturating_sub(doc_range.start);
+        let raw_full = &self.content[doc_range.clone()];
+        let body_raw = &self.content[content_range.clone()];
+        let segs = parse_inline_segments(body_raw);
+        let mut runs = Vec::new();
+        let mut links = Vec::new();
+
+        if prefix_len > 0 {
+            runs.push(TextRun {
+                len: prefix_len,
+                font: self.body_font(false, false),
+                color: p.syntax_marker,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            });
+        }
+
+        for seg in segs {
+            let slice = &body_raw[seg.raw_range.clone()];
+            if slice.is_empty() {
+                continue;
+            }
+            if let Some(url) = &seg.style.link_url {
+                let s = prefix_len + seg.raw_range.start;
+                let e = prefix_len + seg.raw_range.end;
+                links.push((s..e, url.clone()));
+            }
+            let font = if seg.style.code || seg.style.is_syntax_marker {
+                self.mono_font()
+            } else {
+                self.body_font(true, seg.style.italic)
+            };
+            let color = if seg.style.is_syntax_marker {
+                p.syntax_marker
+            } else if seg.style.link_url.is_some() {
+                p.link
+            } else if seg.style.code {
+                p.code_ink
+            } else {
+                base_color
+            };
+            let background_color = if seg.style.highlight {
+                Some(p.highlight_bg)
+            } else if seg.style.code {
+                Some(p.inline_code_bg)
+            } else {
+                None
+            };
+            runs.push(TextRun {
+                len: slice.len(),
+                font,
+                color,
+                background_color,
+                underline: if seg.style.underline || seg.style.link_url.is_some() {
+                    Some(UnderlineStyle {
+                        color: Some(color),
+                        thickness: px(1.0),
+                        wavy: false,
+                    })
+                } else {
+                    None
+                },
+                strikethrough: if seg.style.strikethrough {
+                    Some(StrikethroughStyle {
+                        color: Some(p.muted),
+                        thickness: px(1.2),
+                    })
+                } else {
+                    None
+                },
+            });
+        }
+
+        let active_find_range = self
+            .active_find_idx
+            .and_then(|i| self.find_matches.get(i).cloned());
+
+        RichLineElement {
+            spec: RichLineSpec {
+                display_text: raw_full.to_string().into(),
+                runs,
+                font_size: px(font_size_px),
+                line_height: px(font_size_px * 1.32),
+                doc_range,
+                display_to_doc: None,
+                links,
+                align,
+                selection_range: self.selected_range.clone(),
+                cursor_offset: self.cursor_offset(),
+                marked_range: self.marked_range.clone(),
+                is_focused,
+                caret_color: p.caret,
+                selection_color: p.selection_bg,
+                find_matches: self.find_matches.clone(),
+                active_find_range,
+                paint_cache: self.paint_cache.clone(),
+            },
+        }
+    }
+
     fn alert_accent(&self, kind: AlertKind) -> Hsla {
         let dark = self.theme.is_dark;
         match kind {
-            AlertKind::Note => rgb(if dark { 0x58a6ff } else { 0x0969da }).into(),
-            AlertKind::Tip => rgb(if dark { 0x3fb950 } else { 0x1a7f37 }).into(),
-            AlertKind::Important => rgb(if dark { 0xa371f7 } else { 0x8250df }).into(),
+            AlertKind::Note => rgb(if dark { 0x6cb6ff } else { 0x0969da }).into(),
+            AlertKind::Tip => rgb(if dark { 0x56d364 } else { 0x1a7f37 }).into(),
+            AlertKind::Important => rgb(if dark { 0xbc8cff } else { 0x8250df }).into(),
             AlertKind::Warning => rgb(if dark { 0xd29922 } else { 0x9a6700 }).into(),
-            AlertKind::Caution => rgb(if dark { 0xf85149 } else { 0xcf222e }).into(),
+            AlertKind::Caution => rgb(if dark { 0xff7b72 } else { 0xcf222e }).into(),
+        }
+    }
+
+    fn alert_icon(&self, kind: AlertKind) -> &'static str {
+        match kind {
+            AlertKind::Note => "icons/info.svg",
+            AlertKind::Tip => "icons/lightbulb.svg",
+            AlertKind::Important => "icons/sparkles.svg",
+            AlertKind::Warning => "icons/alert-triangle.svg",
+            AlertKind::Caution => "icons/alert-octagon.svg",
         }
     }
 
@@ -2282,12 +2440,13 @@ impl MarkdownEditor {
                         let mut card = div()
                             .id(("fm", block_idx))
                             .w_full()
-                            .mb(px(16.0))
-                            .p(px(11.0))
+                            .mb(px(18.0))
+                            .px(px(14.0))
+                            .py(px(10.0))
                             .rounded(px(8.0))
-                            .bg(p.surface)
+                            .bg(p.surface.opacity(0.65))
                             .border_1()
-                            .border_color(p.border)
+                            .border_color(p.border.opacity(0.75))
                             .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -2296,10 +2455,10 @@ impl MarkdownEditor {
                             }))
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(px(10.0))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.muted)
-                                    .mb(px(4.0))
+                                    .text_color(p.muted.opacity(0.85))
+                                    .mb(px(5.0))
                                     .child("YAML FRONT MATTER"),
                             );
                         for (k, v) in fields {
@@ -2308,6 +2467,7 @@ impl MarkdownEditor {
                                     .flex()
                                     .flex_row()
                                     .gap(px(8.0))
+                                    .py(px(1.0))
                                     .text_size(px(12.0))
                                     .child(div().text_color(p.accent).child(format!("{}:", k)))
                                     .child(div().text_color(p.muted).child(v.clone())),
@@ -2325,9 +2485,9 @@ impl MarkdownEditor {
                 } => {
                     let scale = match level {
                         1 => 1.95,
-                        2 => 1.50,
-                        3 => 1.25,
-                        4 => 1.10,
+                        2 => 1.48,
+                        3 => 1.24,
+                        4 => 1.08,
                         5 => 1.00,
                         _ => 0.92,
                     };
@@ -2338,23 +2498,34 @@ impl MarkdownEditor {
                         TextAlign::Left
                     };
                     let ruled = self.theme.heading_style == HeadingStyle::Ruled && *level <= 2;
-                    let draw_range = if active {
-                        range.clone()
-                    } else {
-                        content_range.clone()
-                    };
                     let heading_color = if *level == 6 { p.muted } else { p.heading };
 
                     let mut row = div()
+                        .relative()
                         .w_full()
-                        .mt(px(if *level == 1 { 20.0 } else { 14.0 }))
-                        .mb(px(8.0))
+                        .mt(px(if *level == 1 { 20.0 } else { 16.0 }))
+                        .mb(px(10.0))
                         .when(ruled, |d| {
-                            d.pb(px(6.0)).border_b_1().border_color(p.heading_rule)
+                            d.pb(px(7.0))
+                                .border_b_1()
+                                .border_color(p.heading_rule.opacity(0.85))
                         })
                         .flex()
                         .flex_row()
                         .items_baseline();
+
+                    if active {
+                        row = row.child(
+                            div()
+                                .absolute()
+                                .left(px(-30.0))
+                                .top(px((fs * 0.25).max(3.0)))
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.syntax_marker)
+                                .child(format!("H{}", level)),
+                        );
+                    }
 
                     if auto_num && !active {
                         row = row.child(
@@ -2366,13 +2537,12 @@ impl MarkdownEditor {
                         );
                     }
 
-                    row.child(div().flex_1().min_w_0().child(self.make_rich_line(
-                        draw_range,
+                    row.child(div().flex_1().min_w_0().child(self.make_heading_line(
+                        range.clone(),
+                        content_range.clone(),
                         active,
                         heading_color,
-                        true,
                         fs,
-                        1.32,
                         align,
                         is_focused,
                     )))
@@ -2384,15 +2554,16 @@ impl MarkdownEditor {
                     body_lines,
                 } => {
                     let accent = self.alert_accent(*kind);
+                    let icon_path = self.alert_icon(*kind);
                     let mut card = div()
                         .w_full()
-                        .my(px(10.0))
-                        .px(px(14.0))
-                        .py(px(10.0))
+                        .my(px(12.0))
+                        .px(px(16.0))
+                        .py(px(12.0))
                         .rounded_r(px(8.0))
                         .border_l_4()
                         .border_color(accent)
-                        .bg(accent.opacity(if self.theme.is_dark { 0.12 } else { 0.07 }));
+                        .bg(accent.opacity(if self.theme.is_dark { 0.085 } else { 0.055 }));
 
                     if active {
                         card = card.child(self.render_raw_lines_in_range(
@@ -2403,11 +2574,19 @@ impl MarkdownEditor {
                     } else {
                         card = card.child(
                             div()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(accent)
-                                .mb(px(4.0))
-                                .child(kind.label()),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.5))
+                                .mb(px(5.0))
+                                .child(icon(icon_path, 14.5, accent))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(accent)
+                                        .child(kind.label()),
+                                ),
                         );
                         for line_r in body_lines {
                             card = card.child(self.make_rich_line(
@@ -2506,12 +2685,17 @@ impl MarkdownEditor {
                                     div()
                                         .id(("copy-code", block_idx))
                                         .px(px(7.0))
-                                        .py(px(2.0))
-                                        .rounded(px(4.0))
+                                        .py(px(2.5))
+                                        .rounded(px(5.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
                                         .text_size(px(11.0))
                                         .text_color(p.muted)
                                         .hover(|s| s.bg(p.surface_hover).text_color(p.text))
                                         .cursor_pointer()
+                                        .child(icon("icons/copy.svg", 12.0, p.muted))
                                         .child("Copy")
                                         .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                             cx.stop_propagation()
@@ -2844,10 +3028,10 @@ impl MarkdownEditor {
                     } else {
                         let mut table_box = div()
                             .w_full()
-                            .my(px(12.0))
-                            .rounded(px(6.0))
+                            .my(px(14.0))
+                            .rounded(px(8.0))
                             .border_1()
-                            .border_color(p.border)
+                            .border_color(p.border.opacity(0.8))
                             .overflow_hidden()
                             .flex()
                             .flex_col();
@@ -2859,7 +3043,7 @@ impl MarkdownEditor {
                             .w_full()
                             .bg(p.th_bg)
                             .border_b_1()
-                            .border_color(p.border);
+                            .border_color(p.border.opacity(0.8));
 
                         for (ci, cell) in header.iter().enumerate() {
                             let align = match alignments.get(ci).copied().unwrap_or(TableAlign::Left) {
@@ -2873,9 +3057,9 @@ impl MarkdownEditor {
                                     .id(("th", block_idx * 100 + ci))
                                     .flex_1()
                                     .min_w_0()
-                                    .px(px(10.0))
-                                    .py(px(7.0))
-                                    .when(ci > 0, |d| d.border_l_1().border_color(p.border))
+                                    .px(px(13.0))
+                                    .py(px(9.0))
+                                    .when(ci > 0, |d| d.border_l_1().border_color(p.border.opacity(0.65)))
                                     .cursor_text()
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         window.focus(&this.focus_handle, cx);
@@ -2901,9 +3085,9 @@ impl MarkdownEditor {
                                 .flex()
                                 .flex_row()
                                 .w_full()
-                                .when(ri % 2 == 1, |d| d.bg(p.surface.opacity(0.5)))
+                                .when(ri % 2 == 1, |d| d.bg(p.surface.opacity(0.45)))
                                 .when(ri + 1 < rows.len(), |d| {
-                                    d.border_b_1().border_color(p.border.opacity(0.75))
+                                    d.border_b_1().border_color(p.border.opacity(0.65))
                                 });
 
                             for (ci, cell) in row.iter().enumerate() {
@@ -2918,9 +3102,9 @@ impl MarkdownEditor {
                                         .id(("td", block_idx * 10000 + ri * 100 + ci))
                                         .flex_1()
                                         .min_w_0()
-                                        .px(px(10.0))
-                                        .py(px(6.0))
-                                        .when(ci > 0, |d| d.border_l_1().border_color(p.border.opacity(0.75)))
+                                        .px(px(13.0))
+                                        .py(px(8.0))
+                                        .when(ci > 0, |d| d.border_l_1().border_color(p.border.opacity(0.6)))
                                         .cursor_text()
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             window.focus(&this.focus_handle, cx);
@@ -2984,23 +3168,31 @@ impl MarkdownEditor {
                         let headings = extract_outline(&self.content);
                         let mut card = div()
                             .w_full()
-                            .my(px(10.0))
+                            .my(px(12.0))
                             .px(px(16.0))
                             .py(px(12.0))
                             .rounded(px(8.0))
-                            .bg(p.surface)
+                            .bg(p.surface.opacity(0.65))
                             .border_1()
-                            .border_color(p.border)
+                            .border_color(p.border.opacity(0.75))
                             .flex()
                             .flex_col()
-                            .gap(px(3.0))
+                            .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.muted)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
                                     .mb(px(4.0))
-                                    .child("TABLE OF CONTENTS"),
+                                    .child(icon("icons/outline.svg", 12.5, p.muted))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.muted)
+                                            .child("TABLE OF CONTENTS"),
+                                    ),
                             );
                         for (hi, h) in headings.iter().enumerate() {
                             let target = h.offset;
@@ -3078,13 +3270,22 @@ impl MarkdownEditor {
                             Err(_) => div()
                                 .px(px(12.0))
                                 .py(px(8.0))
-                                .rounded(px(6.0))
+                                .rounded(px(7.0))
                                 .bg(p.surface)
                                 .border_1()
                                 .border_color(p.border)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(7.0))
                                 .text_size(px(12.5))
                                 .text_color(p.muted)
-                                .child(format!("🖼 {} ({})", if alt.is_empty() { "Image" } else { alt }, url)),
+                                .child(icon("icons/image.svg", 14.0, p.muted))
+                                .child(format!(
+                                    "{} ({})",
+                                    if alt.is_empty() { "Image" } else { alt },
+                                    url
+                                )),
                         };
                         div().w_full().child(
                             div()

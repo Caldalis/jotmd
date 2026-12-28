@@ -38,7 +38,7 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: "github".to_string(),
-            dark_theme: "night".to_string(),
+            dark_theme: "github".to_string(),
             mode: "auto".to_string(),
             font_family: String::new(),
             mono_font_family: String::new(),

@@ -1,8 +1,12 @@
-use gpui::{AnyElement, Context, Focusable, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Focusable, FontWeight, SharedString, Window, WindowControlArea, div,
+    prelude::*, px,
+};
 use std::path::Path;
 
 use crate::core::fs_ops::FileNode;
 use crate::i18n::tr;
+use crate::ui::icons::icon;
 use crate::ui::workbench::{
     ContextMenuKind, ContextMenuState, DetailTab, JotWorkbench, PaletteMode, SettingsSection,
     SidebarTab,
@@ -14,21 +18,19 @@ impl JotWorkbench {
         let is_mac = cfg!(target_os = "macos");
         let active_source = self.active_source_mode(cx);
 
-        let icon_btn = |id: &'static str, label: &'static str, active: bool| {
+        let icon_btn = |id: &'static str, icon_path: &'static str, active: bool| {
             div()
                 .id(id)
+                .w(px(28.0))
                 .h(px(26.0))
-                .px(px(8.0))
                 .rounded(px(6.0))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
-                .text_color(if active { p.accent } else { p.muted })
                 .when(active, |d| d.bg(p.accent.opacity(0.14)))
-                .hover(|s| s.bg(p.surface_hover).text_color(p.text))
+                .hover(|s| s.bg(p.surface_hover))
                 .cursor_pointer()
-                .child(label)
+                .child(icon(icon_path, 15.0, if active { p.accent } else { p.muted }))
         };
 
         let mut tabs_strip = div()
@@ -39,8 +41,8 @@ impl JotWorkbench {
             .flex_1()
             .min_w_0()
             .h_full()
-            .gap(px(3.0))
-            .pt(px(4.0))
+            .gap(px(2.0))
+            .pt(px(5.0))
             .overflow_x_scroll();
 
         for (idx, tab) in self.tabs.iter().enumerate() {
@@ -56,16 +58,17 @@ impl JotWorkbench {
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .h(px(if is_active { 31.0 } else { 29.0 }))
-                    .min_w(px(96.0))
-                    .max_w(px(200.0))
+                    .h(px(if is_active { 34.0 } else { 32.0 }))
+                    .when(is_active, |d| d.mb(px(-1.0)))
+                    .min_w(px(108.0))
+                    .max_w(px(210.0))
                     .px(px(10.0))
                     .rounded_t(px(7.0))
                     .border_t_1()
                     .border_l_1()
                     .border_r_1()
                     .border_color(if is_active {
-                        p.border
+                        p.border.opacity(0.9)
                     } else {
                         gpui::transparent_black()
                     })
@@ -74,7 +77,7 @@ impl JotWorkbench {
                     } else {
                         gpui::transparent_black()
                     })
-                    .text_color(if is_active { p.text } else { p.muted })
+                    .text_color(if is_active { p.heading } else { p.muted })
                     .when(is_active, |d| d.font_weight(FontWeight::MEDIUM))
                     .hover(|s| {
                         if is_active {
@@ -87,6 +90,11 @@ impl JotWorkbench {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.switch_to_tab_id(tab_id, window, cx);
                     }))
+                    .child(icon(
+                        "icons/file-text.svg",
+                        13.0,
+                        if is_active { p.accent } else { p.muted.opacity(0.75) },
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -103,16 +111,15 @@ impl JotWorkbench {
                     .child(
                         div()
                             .id(("tab-close", tab_id))
-                            .w(px(17.0))
-                            .h(px(17.0))
+                            .w(px(18.0))
+                            .h(px(18.0))
                             .rounded(px(4.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.0))
-                            .text_color(p.muted)
-                            .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                            .child("×")
+                            .opacity(if is_active { 0.7 } else { 0.45 })
+                            .hover(|s| s.opacity(1.0).bg(p.surface_hover))
+                            .child(icon("icons/x.svg", 11.5, p.muted))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.close_tab_by_id(tab_id, window, cx);
@@ -121,26 +128,33 @@ impl JotWorkbench {
             );
         }
 
-        // New tab "+" button
-        tabs_strip = tabs_strip.child(
-            div()
-                .id("new-tab-btn")
-                .w(px(26.0))
-                .h(px(26.0))
-                .mb(px(2.0))
-                .rounded(px(6.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(14.0))
-                .text_color(p.muted)
-                .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                .cursor_pointer()
-                .child("+")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.new_document(window, cx);
-                })),
-        );
+        // New tab "+" button + draggable spacer
+        tabs_strip = tabs_strip
+            .child(
+                div()
+                    .id("new-tab-btn")
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .mb(px(4.0))
+                    .ml(px(2.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .cursor_pointer()
+                    .child(icon("icons/plus.svg", 14.0, p.muted))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.new_document(window, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(24.0))
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            );
 
         div()
             .h(px(38.0))
@@ -161,12 +175,13 @@ impl JotWorkbench {
                     .flex_row()
                     .items_center()
                     .gap(px(2.0))
+                    .flex_shrink_0()
                     .child(
-                        icon_btn("tb-sidebar", "◧", self.settings.view.sidebar_open)
+                        icon_btn("tb-sidebar", "icons/panel-left.svg", self.settings.view.sidebar_open)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                     )
                     .child(
-                        icon_btn("tb-quick-open", "⌘O", false).on_click(cx.listener(
+                        icon_btn("tb-quick-open", "icons/search.svg", false).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.open_palette(PaletteMode::QuickOpen, window, cx);
                             },
@@ -179,18 +194,18 @@ impl JotWorkbench {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(3.0))
+                    .gap(px(2.0))
                     .flex_shrink_0()
                     .child(
-                        icon_btn("tb-source", "</>", active_source)
+                        icon_btn("tb-source", "icons/code.svg", active_source)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_source_mode(cx))),
                     )
                     .child(
-                        icon_btn("tb-split", "◫", self.split_open)
+                        icon_btn("tb-split", "icons/columns.svg", self.split_open)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_split_view(cx))),
                     )
                     .child(
-                        icon_btn("tb-export", "↗", false)
+                        icon_btn("tb-export", "icons/share.svg", false)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.export_modal = true;
                                 cx.notify();
@@ -199,20 +214,24 @@ impl JotWorkbench {
                     .child(
                         icon_btn(
                             "tb-theme-mode",
-                            if self.theme.is_dark { "☀" } else { "☾" },
+                            if self.theme.is_dark {
+                                "icons/sun.svg"
+                            } else {
+                                "icons/moon.svg"
+                            },
                             false,
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_dark_light(cx))),
                     )
                     .child(
-                        icon_btn("tb-settings", "⚙", self.settings_modal.is_some())
+                        icon_btn("tb-settings", "icons/settings.svg", self.settings_modal.is_some())
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.settings_modal = Some(SettingsSection::General);
                                 cx.notify();
                             })),
                     )
                     .child(
-                        icon_btn("tb-detail", "◨", self.settings.view.detail_open)
+                        icon_btn("tb-detail", "icons/panel-right.svg", self.settings.view.detail_open)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_detail_panel(cx))),
                     ),
             )
@@ -235,16 +254,16 @@ impl JotWorkbench {
                 .child(label)
         };
 
-        let sep = || div().w(px(1.0)).h(px(15.0)).mx(px(4.0)).bg(p.border);
+        let sep = || div().w(px(1.0)).h(px(14.0)).mx(px(4.0)).bg(p.border);
 
         div()
             .w_full()
             .flex_shrink_0()
             .px(px(12.0))
             .py(px(4.0))
-            .bg(p.surface)
+            .bg(p.bg)
             .border_b_1()
-            .border_color(p.border)
+            .border_color(p.border.opacity(0.8))
             .flex()
             .flex_row()
             .flex_wrap()
@@ -291,10 +310,10 @@ impl JotWorkbench {
             .child(tbtn("fmt-ol", "1. List").on_click(cx.listener(|t, _, _, cx| {
                 t.with_active_editor(cx, |ed, cx| ed.cmd_line_prefix("1. ", cx));
             })))
-            .child(tbtn("fmt-task", "☑ Task").on_click(cx.listener(|t, _, _, cx| {
+            .child(tbtn("fmt-task", "Task").on_click(cx.listener(|t, _, _, cx| {
                 t.with_active_editor(cx, |ed, cx| ed.cmd_line_prefix("- [ ] ", cx));
             })))
-            .child(tbtn("fmt-quote", "❝").on_click(cx.listener(|t, _, _, cx| {
+            .child(tbtn("fmt-quote", "Quote").on_click(cx.listener(|t, _, _, cx| {
                 t.with_active_editor(cx, |ed, cx| ed.cmd_line_prefix("> ", cx));
             })))
             .child(tbtn("fmt-note", "Note").on_click(cx.listener(|t, _, _, cx| {
@@ -313,7 +332,7 @@ impl JotWorkbench {
             .child(tbtn("fmt-mmd", "Mermaid").on_click(cx.listener(|t, _, _, cx| {
                 t.with_active_editor(cx, |ed, cx| ed.cmd_insert_mermaid(cx));
             })))
-            .child(tbtn("fmt-hr", "—").on_click(cx.listener(|t, _, _, cx| {
+            .child(tbtn("fmt-hr", "HR").on_click(cx.listener(|t, _, _, cx| {
                 t.with_active_editor(cx, |ed, cx| ed.cmd_insert_block("---", 3, cx));
             })))
     }
@@ -321,14 +340,18 @@ impl JotWorkbench {
     pub fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.theme.palette;
         let lang = self.lang;
-        let width = px(self.settings.view.sidebar_width.clamp(180, 420) as f32);
+        let width = px(self.settings.view.sidebar_width.clamp(196, 420) as f32);
 
-        let seg_btn = |id: &'static str, label: &'static str, active: bool| {
+        let seg_btn = |id: &'static str, icon_path: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
-                .px(px(10.0))
-                .py(px(3.0))
+                .px(px(9.0))
+                .py(px(4.0))
                 .rounded(px(5.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
                 .text_size(px(11.5))
                 .font_weight(if active {
                     FontWeight::SEMIBOLD
@@ -336,25 +359,28 @@ impl JotWorkbench {
                     FontWeight::MEDIUM
                 })
                 .bg(if active {
-                    p.bg
+                    if p.is_dark { p.surface_hover } else { p.bg }
                 } else {
                     gpui::transparent_black()
                 })
-                .text_color(if active { p.text } else { p.muted })
+                .text_color(if active { p.heading } else { p.muted })
+                .hover(|s| if active { s } else { s.text_color(p.text) })
                 .cursor_pointer()
+                .child(icon(icon_path, 12.5, if active { p.heading } else { p.muted }))
                 .child(label)
         };
 
         let header = div()
             .w_full()
+            .h(px(38.0))
             .px(px(10.0))
-            .py(px(8.0))
             .border_b_1()
-            .border_color(p.border)
+            .border_color(p.border.opacity(0.75))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
+            .flex_shrink_0()
             .child(
                 div()
                     .flex()
@@ -362,34 +388,49 @@ impl JotWorkbench {
                     .gap(px(2.0))
                     .p(px(2.0))
                     .rounded(px(7.0))
-                    .bg(p.border.opacity(0.45))
+                    .bg(if p.is_dark {
+                        p.bg.opacity(0.55)
+                    } else {
+                        p.border.opacity(0.45)
+                    })
                     .child(
-                        seg_btn("sb-tab-files", tr(lang, "sidebar.files"), self.sidebar_tab == SidebarTab::Files)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sidebar_tab = SidebarTab::Files;
-                                cx.notify();
-                            })),
+                        seg_btn(
+                            "sb-tab-files",
+                            "icons/folder.svg",
+                            tr(lang, "sidebar.files"),
+                            self.sidebar_tab == SidebarTab::Files,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.sidebar_tab = SidebarTab::Files;
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        seg_btn("sb-tab-search", tr(lang, "sidebar.search"), self.sidebar_tab == SidebarTab::Search)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.sidebar_tab = SidebarTab::Search;
-                                window.focus(&this.search_input.read(cx).focus_handle(cx), cx);
-                                cx.notify();
-                            })),
+                        seg_btn(
+                            "sb-tab-search",
+                            "icons/search.svg",
+                            tr(lang, "sidebar.search"),
+                            self.sidebar_tab == SidebarTab::Search,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.sidebar_tab = SidebarTab::Search;
+                            window.focus(&this.search_input.read(cx).focus_handle(cx), cx);
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
                 div()
                     .id("sb-open-folder-icon")
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(5.0))
-                    .text_size(px(12.0))
-                    .text_color(p.muted)
-                    .hover(|s| s.bg(p.surface_hover).text_color(p.text))
+                    .w(px(26.0))
+                    .h(px(26.0))
+                    .rounded(px(6.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(p.surface_hover))
                     .cursor_pointer()
-                    .child("📂")
+                    .child(icon("icons/folder-open.svg", 14.5, p.muted))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.prompt_open_folder(window, cx);
                     })),
@@ -399,6 +440,33 @@ impl JotWorkbench {
             SidebarTab::Files => self.render_sidebar_files(cx),
             SidebarTab::Search => self.render_sidebar_search(cx),
         };
+
+        // Subtle reference-style bottom footer ("+ New Markdown File")
+        let footer = div()
+            .w_full()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(p.border.opacity(0.75))
+            .child(
+                div()
+                    .id("sb-footer-new-file")
+                    .w_full()
+                    .h(px(34.0))
+                    .px(px(12.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(7.0))
+                    .text_size(px(12.0))
+                    .text_color(p.muted)
+                    .hover(|s| s.bg(p.surface_hover).text_color(p.text))
+                    .cursor_pointer()
+                    .child(icon("icons/file-plus.svg", 14.0, p.muted))
+                    .child(tr(lang, "sidebar.newFile"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.create_new_file_in_workspace(window, cx);
+                    })),
+            );
 
         div()
             .w(width)
@@ -412,6 +480,7 @@ impl JotWorkbench {
             .min_h_0()
             .child(header)
             .child(body)
+            .child(footer)
     }
 
     fn render_sidebar_files(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -432,7 +501,10 @@ impl JotWorkbench {
                 .min_h_0()
                 .overflow_y_scroll()
                 .px(px(6.0))
-                .pb(px(12.0));
+                .pb(px(12.0))
+                .flex()
+                .flex_col()
+                .gap(px(1.0));
 
             let mut row_counter = 0usize;
             list = self.append_tree_nodes(
@@ -448,13 +520,27 @@ impl JotWorkbench {
             if row_counter == 0 {
                 list = list.child(
                     div()
-                        .py(px(20.0))
+                        .py(px(22.0))
                         .text_center()
                         .text_size(px(12.0))
                         .text_color(p.muted)
                         .child(tr(lang, "sidebar.noMatchingFiles")),
                 );
             }
+
+            let tool_btn = |id: &'static str, icon_path: &'static str| {
+                div()
+                    .id(id)
+                    .w(px(22.0))
+                    .h(px(22.0))
+                    .rounded(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(p.surface_hover))
+                    .cursor_pointer()
+                    .child(icon(icon_path, 13.0, p.muted))
+            };
 
             div()
                 .flex_1()
@@ -486,181 +572,204 @@ impl JotWorkbench {
                             div()
                                 .flex()
                                 .flex_row()
-                                .gap(px(2.0))
+                                .gap(px(1.0))
+                                .child(tool_btn("ft-new-file", "icons/file-plus.svg").on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.create_new_file_in_workspace(window, cx);
+                                    }),
+                                ))
                                 .child(
-                                    div()
-                                        .id("ft-new-file")
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .text_size(px(12.0))
-                                        .text_color(p.muted)
-                                        .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                                        .cursor_pointer()
-                                        .child("+")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.create_new_file_in_workspace(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .id("ft-new-folder")
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .text_size(px(11.0))
-                                        .text_color(p.muted)
-                                        .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                                        .cursor_pointer()
-                                        .child("📁+")
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    tool_btn("ft-new-folder", "icons/folder-plus.svg").on_click(
+                                        cx.listener(|this, _, _, cx| {
                                             this.create_new_folder_in_workspace(cx);
-                                        })),
+                                        }),
+                                    ),
                                 )
                                 .child(
-                                    div()
-                                        .id("ft-sort")
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .text_size(px(11.0))
-                                        .text_color(p.muted)
-                                        .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                                        .cursor_pointer()
-                                        .child(if self.settings.files.tree_sort_by == "modified" {
-                                            "⏱"
-                                        } else {
-                                            "AZ"
-                                        })
-                                        .on_click(cx.listener(|this, _, _, cx| {
+                                    tool_btn("ft-sort", "icons/arrow-up-down.svg").on_click(
+                                        cx.listener(|this, _, _, cx| {
                                             this.toggle_tree_sort(cx);
-                                        })),
+                                        }),
+                                    ),
                                 )
-                                .child(
-                                    div()
-                                        .id("ft-refresh")
-                                        .px(px(5.0))
-                                        .py(px(1.0))
-                                        .rounded(px(4.0))
-                                        .text_size(px(11.5))
-                                        .text_color(p.muted)
-                                        .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                                        .cursor_pointer()
-                                        .child("↻")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.refresh_file_tree(cx);
-                                        })),
-                                ),
+                                .child(tool_btn("ft-refresh", "icons/refresh.svg").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.refresh_file_tree(cx);
+                                    }),
+                                )),
                         ),
                 )
                 .child(div().px(px(8.0)).pb(px(6.0)).child(self.file_filter.clone()))
                 .child(list)
                 .into_any_element()
         } else {
+            // Refined reference-inspired empty folder state (subtle centered icon card + clean compact CTA)
             let mut empty = div()
                 .id("sidebar-empty")
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .p(px(14.0))
+                .px(px(12.0))
+                .py(px(16.0))
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(px(10.0))
                 .child(
                     div()
-                        .text_size(px(12.5))
-                        .line_height(px(18.0))
-                        .text_color(p.muted)
-                        .child(tr(lang, "sidebar.emptyFolderHint")),
-                )
-                .child(
-                    div()
-                        .id("sb-empty-open-btn")
-                        .px(px(12.0))
-                        .py(px(7.0))
-                        .rounded(px(6.0))
-                        .bg(p.accent)
-                        .text_color(gpui::white())
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_center()
-                        .cursor_pointer()
-                        .child(tr(lang, "sidebar.openFolder"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.prompt_open_folder(window, cx);
-                        })),
+                        .py(px(14.0))
+                        .px(px(8.0))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .w(px(40.0))
+                                .h(px(40.0))
+                                .rounded(px(9.0))
+                                .bg(p.bg.opacity(0.65))
+                                .border_1()
+                                .border_color(p.border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("icons/folder-open.svg", 19.0, p.muted)),
+                        )
+                        .child(
+                            div()
+                                .text_center()
+                                .text_size(px(12.0))
+                                .line_height(px(17.5))
+                                .text_color(p.muted)
+                                .child(tr(lang, "sidebar.emptyFolderHint")),
+                        )
+                        .child(
+                            div()
+                                .id("sb-empty-open-btn")
+                                .mt(px(2.0))
+                                .px(px(14.0))
+                                .py(px(6.0))
+                                .rounded(px(7.0))
+                                .bg(if p.is_dark { p.surface } else { p.bg })
+                                .border_1()
+                                .border_color(p.border)
+                                .text_color(p.heading)
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .hover(|s| s.bg(p.surface_hover).border_color(p.accent.opacity(0.6)))
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(icon("icons/folder-open.svg", 13.5, p.accent))
+                                .child(tr(lang, "sidebar.openFolder"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.prompt_open_folder(window, cx);
+                                })),
+                        ),
                 );
 
             if !self.settings.files.recent_folders.is_empty() {
                 empty = empty.child(
                     div()
                         .pt(px(8.0))
+                        .px(px(4.0))
+                        .border_t_1()
+                        .border_color(p.border.opacity(0.6))
                         .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
                         .child(tr(lang, "sidebar.recentFolders")),
                 );
+                let mut rec_dirs = div().flex().flex_col().gap(px(2.0));
                 for (i, folder) in self.settings.files.recent_folders.iter().take(6).enumerate() {
                     let fpath = folder.clone();
                     let label = Path::new(folder)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| folder.clone());
-                    empty = empty.child(
+                    rec_dirs = rec_dirs.child(
                         div()
                             .id(("rec-dir", i))
+                            .h(px(30.0))
                             .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(5.0))
-                            .text_size(px(12.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .text_size(px(12.5))
                             .text_color(p.text)
                             .hover(|s| s.bg(p.surface_hover))
                             .cursor_pointer()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("📁 {}", label))
+                            .child(icon("icons/folder.svg", 14.0, p.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_workspace_folder(Path::new(&fpath).to_path_buf(), cx);
                             })),
                     );
                 }
+                empty = empty.child(rec_dirs);
             }
 
             if !self.settings.files.recent_files.is_empty() {
                 empty = empty.child(
                     div()
                         .pt(px(8.0))
+                        .px(px(4.0))
+                        .border_t_1()
+                        .border_color(p.border.opacity(0.6))
                         .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
                         .child(tr(lang, "sidebar.recentFiles")),
                 );
+                let mut rec_files = div().flex().flex_col().gap(px(2.0));
                 for (i, file) in self.settings.files.recent_files.iter().take(8).enumerate() {
                     let fpath = file.clone();
                     let label = Path::new(file)
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| file.clone());
-                    empty = empty.child(
+                    rec_files = rec_files.child(
                         div()
                             .id(("rec-file", i))
+                            .h(px(30.0))
                             .px(px(8.0))
-                            .py(px(5.0))
-                            .rounded(px(5.0))
-                            .text_size(px(12.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .text_size(px(12.5))
                             .text_color(p.text)
                             .hover(|s| s.bg(p.surface_hover))
                             .cursor_pointer()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(format!("📄 {}", label))
+                            .child(icon("icons/file-text.svg", 14.0, p.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(label),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_file_path(&fpath, window, cx);
                             })),
                     );
                 }
+                empty = empty.child(rec_files);
             }
 
             empty.into_any_element()
@@ -693,11 +802,20 @@ impl JotWorkbench {
 
             if node.is_dir {
                 let expanded = !filter.is_empty() || self.expanded_dirs.contains(&node.path);
-                let chevron = if expanded { "▾" } else { "▸" };
+                let chevron_icon = if expanded {
+                    "icons/chevron-down.svg"
+                } else {
+                    "icons/chevron-right.svg"
+                };
+                let folder_icon = if expanded {
+                    "icons/folder-open.svg"
+                } else {
+                    "icons/folder.svg"
+                };
                 container = container.child(
                     div()
                         .id(("tree-dir", row_idx))
-                        .h(px(27.0))
+                        .h(px(30.0))
                         .pl(indent)
                         .pr(px(8.0))
                         .rounded(px(6.0))
@@ -730,7 +848,8 @@ impl JotWorkbench {
                             }
                             cx.notify();
                         }))
-                        .child(div().w(px(12.0)).text_color(p.muted).child(chevron))
+                        .child(icon(chevron_icon, 12.0, p.muted.opacity(0.8)))
+                        .child(icon(folder_icon, 14.0, p.muted))
                         .child(
                             div()
                                 .flex_1()
@@ -758,22 +877,22 @@ impl JotWorkbench {
                 container = container.child(
                     div()
                         .id(("tree-file", row_idx))
-                        .h(px(27.0))
+                        .h(px(30.0))
                         .pl(indent + px(14.0))
                         .pr(px(8.0))
                         .rounded(px(6.0))
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(7.0))
                         .text_size(px(12.5))
                         .bg(if is_active {
-                            p.accent.opacity(0.16)
+                            p.accent.opacity(0.14)
                         } else {
                             gpui::transparent_black()
                         })
                         .text_color(if is_active { p.accent } else { p.text })
-                        .when(is_active, |d| d.font_weight(FontWeight::MEDIUM))
+                        .when(is_active, |d| d.font_weight(FontWeight::SEMIBOLD))
                         .hover(|s| {
                             if is_active {
                                 s
@@ -798,6 +917,11 @@ impl JotWorkbench {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_file_path(&node_path, window, cx);
                         }))
+                        .child(icon(
+                            "icons/file-text.svg",
+                            13.5,
+                            if is_active { p.accent } else { p.muted.opacity(0.8) },
+                        ))
                         .child(
                             div()
                                 .flex_1()
@@ -820,13 +944,17 @@ impl JotWorkbench {
         let pill = |id: &'static str, label: &'static str, active: bool| {
             div()
                 .id(id)
-                .px(px(6.0))
+                .px(px(6.5))
                 .py(px(2.0))
-                .rounded(px(4.0))
+                .rounded(px(5.0))
                 .border_1()
-                .border_color(if active { p.accent.opacity(0.5) } else { p.border })
+                .border_color(if active {
+                    p.accent.opacity(0.55)
+                } else {
+                    p.border
+                })
                 .bg(if active {
-                    p.accent.opacity(0.16)
+                    p.accent.opacity(0.14)
                 } else {
                     gpui::transparent_black()
                 })
@@ -854,7 +982,9 @@ impl JotWorkbench {
                     .text_color(p.muted)
                     .child(tr(lang, "sidebar.openFolderToSearch")),
             );
-        } else if self.search_results.is_empty() && !self.search_input.read(cx).text().trim().is_empty() {
+        } else if self.search_results.is_empty()
+            && !self.search_input.read(cx).text().trim().is_empty()
+        {
             results_box = results_box.child(
                 div()
                     .py(px(24.0))
@@ -882,7 +1012,7 @@ impl JotWorkbench {
                                 .text_ellipsis()
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.text)
+                                .text_color(p.heading)
                                 .child(group.file_name.clone()),
                         )
                         .child(
@@ -902,7 +1032,7 @@ impl JotWorkbench {
                         div()
                             .id(("sr-hit", fi * 100 + mi))
                             .px(px(8.0))
-                            .py(px(4.0))
+                            .py(px(4.5))
                             .rounded(px(5.0))
                             .flex()
                             .flex_row()
@@ -918,7 +1048,7 @@ impl JotWorkbench {
                                 div()
                                     .flex_shrink_0()
                                     .text_size(px(10.5))
-                                    .text_color(p.muted.opacity(0.75))
+                                    .text_color(p.muted.opacity(0.7))
                                     .child(format!(":{}", hit.line)),
                             )
                             .child(
@@ -981,7 +1111,7 @@ impl JotWorkbench {
     pub fn render_detail_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.theme.palette;
         let lang = self.lang;
-        let width = px(self.settings.view.detail_width.clamp(200, 420) as f32);
+        let width = px(self.settings.view.detail_width.clamp(220, 420) as f32);
 
         let tabs = [
             (DetailTab::Outline, tr(lang, "detail.outline")),
@@ -993,38 +1123,35 @@ impl JotWorkbench {
 
         let mut tab_bar = div()
             .w_full()
-            .px(px(6.0))
-            .py(px(6.0))
+            .h(px(38.0))
+            .px(px(8.0))
             .border_b_1()
-            .border_color(p.border)
+            .border_color(p.border.opacity(0.75))
             .flex()
             .flex_row()
-            .flex_wrap()
-            .gap(px(2.0));
+            .items_stretch()
+            .gap(px(2.0))
+            .flex_shrink_0();
 
         for (i, (tab_kind, label)) in tabs.into_iter().enumerate() {
             let active = self.detail_tab == tab_kind;
             tab_bar = tab_bar.child(
                 div()
                     .id(("dt-tab", i))
-                    .px(px(7.0))
-                    .py(px(4.0))
-                    .rounded(px(5.0))
-                    .text_size(px(11.5))
-                    .bg(if active {
-                        p.accent.opacity(0.16)
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_b_2()
+                    .border_color(if active {
+                        p.accent
                     } else {
                         gpui::transparent_black()
                     })
-                    .text_color(if active { p.accent } else { p.muted })
+                    .text_size(px(11.5))
+                    .text_color(if active { p.heading } else { p.muted })
                     .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .hover(|s| {
-                        if active {
-                            s
-                        } else {
-                            s.bg(p.surface_hover).text_color(p.text)
-                        }
-                    })
+                    .hover(|s| if active { s } else { s.text_color(p.text) })
                     .cursor_pointer()
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1073,8 +1200,11 @@ impl JotWorkbench {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(6.0))
-            .pb(px(12.0));
+            .px(px(8.0))
+            .pb(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(1.5));
 
         if let Some(t) = tab {
             let filtered: Vec<_> = t
@@ -1086,8 +1216,8 @@ impl JotWorkbench {
             if t.outline.is_empty() {
                 scroll = scroll.child(
                     div()
-                        .py(px(24.0))
-                        .px(px(10.0))
+                        .py(px(28.0))
+                        .px(px(12.0))
                         .text_center()
                         .text_size(px(12.0))
                         .text_color(p.muted)
@@ -1096,14 +1226,13 @@ impl JotWorkbench {
             } else if filtered.is_empty() {
                 scroll = scroll.child(
                     div()
-                        .py(px(20.0))
+                        .py(px(22.0))
                         .text_center()
                         .text_size(px(12.0))
                         .text_color(p.muted)
                         .child(tr(lang, "detail.noMatchingHeadings")),
                 );
             } else {
-                // Highlight the last heading at or before active_line
                 let current_heading_line = filtered
                     .iter()
                     .filter(|h| h.line <= active_line)
@@ -1113,40 +1242,49 @@ impl JotWorkbench {
                 for (i, h) in filtered.into_iter().enumerate() {
                     let offset = h.offset;
                     let is_curr = current_heading_line == Some(h.line);
-                    let pad = px(((h.level.saturating_sub(1)) as f32) * 12.0 + 8.0);
+                    let pad = px(((h.level.saturating_sub(1)) as f32) * 13.0 + 10.0);
                     scroll = scroll.child(
                         div()
                             .id(("ol-h", i))
+                            .relative()
                             .pl(pad)
                             .pr(px(8.0))
-                            .py(px(4.0))
+                            .py(px(5.0))
                             .rounded(px(5.0))
-                            .border_l_2()
-                            .border_color(if is_curr {
-                                p.accent
+                            .when(is_curr, |d| {
+                                d.bg(p.surface_hover.opacity(0.85))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .text_size(px(if h.level == 1 { 12.5 } else { 12.0 }))
+                            .text_color(if is_curr {
+                                p.heading
+                            } else if h.level == 1 {
+                                p.text
                             } else {
-                                gpui::transparent_black()
+                                p.muted
                             })
-                            .bg(if is_curr {
-                                p.accent.opacity(0.12)
-                            } else {
-                                gpui::transparent_black()
-                            })
-                            .text_size(px(12.5))
-                            .text_color(if is_curr { p.accent } else { p.text })
-                            .when(is_curr, |d| d.font_weight(FontWeight::MEDIUM))
-                            .hover(|s| {
-                                if is_curr {
-                                    s
-                                } else {
-                                    s.bg(p.surface_hover)
-                                }
-                            })
+                            .hover(|s| s.bg(p.surface_hover.opacity(0.65)).text_color(p.heading))
                             .cursor_pointer()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(h.text.clone())
+                            .when(is_curr, |d| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(2.0))
+                                        .top(px(5.0))
+                                        .bottom(px(5.0))
+                                        .w(px(2.0))
+                                        .rounded(px(2.0))
+                                        .bg(p.accent),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .child(h.text.clone()),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.jump_active_editor(offset, window, cx);
                             })),
@@ -1160,7 +1298,7 @@ impl JotWorkbench {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(div().p(px(8.0)).child(self.outline_filter.clone()))
+            .child(div().px(px(8.0)).py(px(8.0)).child(self.outline_filter.clone()))
             .child(scroll)
             .into_any_element()
     }
@@ -1180,10 +1318,10 @@ impl JotWorkbench {
                 .rounded(px(8.0))
                 .bg(p.bg)
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.border.opacity(0.85))
                 .child(
                     div()
-                        .text_size(px(17.0))
+                        .text_size(px(16.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.heading)
                         .child(value),
@@ -1257,16 +1395,23 @@ impl JotWorkbench {
                     .flex()
                     .flex_row()
                     .gap(px(8.0))
-                    .child(stat_card(s.paragraphs.to_string(), tr(lang, "detail.paragraphs")))
+                    .child(stat_card(
+                        s.paragraphs.to_string(),
+                        tr(lang, "detail.paragraphs"),
+                    ))
                     .child(stat_card(s.lines.to_string(), tr(lang, "detail.lines"))),
             )
             .child(
                 div()
-                    .mt(px(6.0))
-                    .px(px(4.0))
+                    .mt(px(4.0))
+                    .p(px(10.0))
+                    .rounded(px(8.0))
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border.opacity(0.8))
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(6.5))
                     .child(meta_row(tr(lang, "detail.encoding"), "UTF-8".into()))
                     .child(meta_row(
                         tr(lang, "detail.lineEnding"),
@@ -1288,10 +1433,10 @@ impl JotWorkbench {
                 d.child(
                     div()
                         .id("info-reveal-btn")
-                        .mt(px(6.0))
+                        .mt(px(4.0))
                         .px(px(10.0))
-                        .py(px(6.0))
-                        .rounded(px(6.0))
+                        .py(px(6.5))
+                        .rounded(px(7.0))
                         .bg(p.bg)
                         .border_1()
                         .border_color(p.border)
@@ -1331,14 +1476,22 @@ impl JotWorkbench {
                 div()
                     .id("mark-add-btn")
                     .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(p.accent)
-                    .text_color(gpui::white())
+                    .py(px(6.5))
+                    .rounded(px(7.0))
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_color(p.heading)
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_center()
+                    .hover(|s| s.bg(p.surface_hover).border_color(p.accent.opacity(0.6)))
                     .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .child(icon("icons/bookmark.svg", 13.0, p.accent))
                     .child(tr(lang, "detail.bookmarkLine"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.bookmark_current_line(cx);
@@ -1348,7 +1501,8 @@ impl JotWorkbench {
         if marks.is_empty() {
             list = list.child(
                 div()
-                    .py(px(20.0))
+                    .py(px(22.0))
+                    .px(px(8.0))
                     .text_center()
                     .text_size(px(12.0))
                     .text_color(p.muted)
@@ -1365,7 +1519,7 @@ impl JotWorkbench {
                         .bg(p.bg)
                         .border_1()
                         .border_color(p.border)
-                        .hover(|s| s.border_color(p.accent))
+                        .hover(|s| s.border_color(p.accent.opacity(0.6)))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.jump_active_editor_line(line, window, cx);
@@ -1374,7 +1528,7 @@ impl JotWorkbench {
                             div()
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
+                                .text_color(p.heading)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1385,6 +1539,7 @@ impl JotWorkbench {
                                 .mt(px(3.0))
                                 .flex()
                                 .flex_row()
+                                .items_center()
                                 .justify_between()
                                 .text_size(px(11.0))
                                 .text_color(p.muted)
@@ -1392,10 +1547,14 @@ impl JotWorkbench {
                                 .child(
                                     div()
                                         .id(("mark-del", idx))
-                                        .px(px(4.0))
+                                        .w(px(18.0))
+                                        .h(px(18.0))
                                         .rounded(px(4.0))
-                                        .hover(|s| s.bg(p.surface_hover).text_color(p.text))
-                                        .child("×")
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(|s| s.bg(p.surface_hover))
+                                        .child(icon("icons/x.svg", 11.0, p.muted))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             if let Some(tab) = this.tabs.get_mut(this.active_tab)
@@ -1436,14 +1595,22 @@ impl JotWorkbench {
                 div()
                     .id("snap-save-btn")
                     .px(px(10.0))
-                    .py(px(6.0))
-                    .rounded(px(6.0))
-                    .bg(p.accent)
-                    .text_color(gpui::white())
+                    .py(px(6.5))
+                    .rounded(px(7.0))
+                    .bg(p.bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_color(p.heading)
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_center()
+                    .hover(|s| s.bg(p.surface_hover).border_color(p.accent.opacity(0.6)))
                     .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .child(icon("icons/history.svg", 13.0, p.accent))
                     .child(tr(lang, "detail.saveSnapshot"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.save_manual_snapshot(cx);
@@ -1453,7 +1620,8 @@ impl JotWorkbench {
         if snaps.is_empty() {
             list = list.child(
                 div()
-                    .py(px(20.0))
+                    .py(px(22.0))
+                    .px(px(8.0))
                     .text_center()
                     .text_size(px(12.0))
                     .text_color(p.muted)
@@ -1463,7 +1631,11 @@ impl JotWorkbench {
             for (idx, snap) in snaps.into_iter().enumerate() {
                 let id = snap.id.clone();
                 let ts_str = chrono::DateTime::from_timestamp_millis(snap.timestamp)
-                    .map(|dt| dt.with_timezone(&chrono::Local).format("%m-%d %H:%M:%S").to_string())
+                    .map(|dt| {
+                        dt.with_timezone(&chrono::Local)
+                            .format("%m-%d %H:%M:%S")
+                            .to_string()
+                    })
                     .unwrap_or_default();
                 list = list.child(
                     div()
@@ -1476,7 +1648,7 @@ impl JotWorkbench {
                             div()
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
+                                .text_color(p.heading)
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
@@ -1499,7 +1671,7 @@ impl JotWorkbench {
                                 .child(
                                     div()
                                         .id(("snap-restore", idx))
-                                        .px(px(6.0))
+                                        .px(px(6.5))
                                         .py(px(2.0))
                                         .rounded(px(4.0))
                                         .bg(p.accent.opacity(0.14))
@@ -1540,7 +1712,7 @@ impl JotWorkbench {
         if links.is_empty() {
             list = list.child(
                 div()
-                    .py(px(20.0))
+                    .py(px(22.0))
                     .text_center()
                     .text_size(px(12.0))
                     .text_color(p.muted)
@@ -1553,12 +1725,12 @@ impl JotWorkbench {
                 list = list.child(
                     div()
                         .id(("link-card", idx))
-                        .p(px(8.0))
+                        .p(px(8.5))
                         .rounded(px(7.0))
                         .bg(p.bg)
                         .border_1()
                         .border_color(p.border)
-                        .hover(|s| s.border_color(p.accent))
+                        .hover(|s| s.border_color(p.accent.opacity(0.6)))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if url.starts_with("http://") || url.starts_with("https://") {
@@ -1569,21 +1741,36 @@ impl JotWorkbench {
                         }))
                         .child(
                             div()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .child(format!(
-                                    "{} {}",
-                                    if link.is_image { "🖼" } else { "🔗" },
-                                    link.text
-                                )),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(icon(
+                                    if link.is_image {
+                                        "icons/image.svg"
+                                    } else {
+                                        "icons/link.svg"
+                                    },
+                                    13.0,
+                                    p.accent,
+                                ))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.heading)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(link.text),
+                                ),
                         )
                         .child(
                             div()
-                                .mt(px(2.0))
+                                .mt(px(2.5))
+                                .pl(px(19.0))
                                 .text_size(px(10.5))
                                 .text_color(p.muted)
                                 .overflow_hidden()
@@ -1613,36 +1800,48 @@ impl JotWorkbench {
         let (words, chars, line_ending) = self
             .tabs
             .get(self.active_tab)
-            .map(|t| (t.stats.words, t.stats.chars_with_spaces, t.line_ending.clone()))
+            .map(|t| {
+                (
+                    t.stats.words,
+                    t.stats.chars_with_spaces,
+                    t.line_ending.clone(),
+                )
+            })
             .unwrap_or((0, 0, "lf".into()));
 
-        let sbtn = |id: &'static str, label: SharedString, active: bool| {
+        let sbtn = |id: &'static str, icon_path: Option<&'static str>, label: SharedString, active: bool| {
+            let fg = if active { p.accent } else { p.muted };
             div()
                 .id(id)
-                .px(px(7.0))
-                .py(px(2.0))
-                .rounded(px(4.0))
-                .text_size(px(11.5))
+                .px(px(6.5))
+                .py(px(2.5))
+                .rounded(px(5.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.5))
+                .text_size(px(11.0))
                 .bg(if active {
                     p.accent.opacity(0.14)
                 } else {
                     gpui::transparent_black()
                 })
-                .text_color(if active { p.accent } else { p.muted })
+                .text_color(fg)
                 .when(active, |d| d.font_weight(FontWeight::MEDIUM))
                 .hover(|s| s.bg(p.surface_hover).text_color(p.text))
                 .cursor_pointer()
+                .when_some(icon_path, |d, ip| d.child(icon(ip, 12.0, fg)))
                 .child(label)
         };
 
         div()
-            .h(px(26.0))
+            .h(px(27.0))
             .w_full()
             .flex_shrink_0()
             .px(px(10.0))
             .bg(p.sidebar_bg)
             .border_t_1()
-            .border_color(p.border)
+            .border_color(p.border.opacity(0.8))
             .when(self.settings.appearance.status_bar_auto_hide, |d| {
                 d.opacity(0.22).hover(|s| s.opacity(1.0))
             })
@@ -1655,10 +1854,15 @@ impl JotWorkbench {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(4.0))
+                    .gap(px(3.0))
                     .child(
                         sbtn(
                             "st-mode",
+                            Some(if active_source {
+                                "icons/code.svg"
+                            } else {
+                                "icons/eye.svg"
+                            }),
                             if active_source {
                                 tr(lang, "status.source").into()
                             } else {
@@ -1669,24 +1873,40 @@ impl JotWorkbench {
                         .on_click(cx.listener(|t, _, _, cx| t.toggle_source_mode(cx))),
                     )
                     .child(
-                        sbtn("st-focus", tr(lang, "status.focus").into(), active_focus)
-                            .on_click(cx.listener(|t, _, _, cx| t.toggle_focus_mode(cx))),
+                        sbtn(
+                            "st-focus",
+                            Some("icons/focus.svg"),
+                            tr(lang, "status.focus").into(),
+                            active_focus,
+                        )
+                        .on_click(cx.listener(|t, _, _, cx| t.toggle_focus_mode(cx))),
                     )
                     .child(
                         sbtn(
                             "st-tw",
+                            Some("icons/align-center.svg"),
                             tr(lang, "status.typewriter").into(),
                             active_typewriter,
                         )
                         .on_click(cx.listener(|t, _, _, cx| t.toggle_typewriter_mode(cx))),
                     )
                     .child(
-                        sbtn("st-zen", tr(lang, "status.zen").into(), self.zen_mode)
-                            .on_click(cx.listener(|t, _, _, cx| t.toggle_zen_mode(cx))),
+                        sbtn(
+                            "st-zen",
+                            Some("icons/maximize.svg"),
+                            tr(lang, "status.zen").into(),
+                            self.zen_mode,
+                        )
+                        .on_click(cx.listener(|t, _, _, cx| t.toggle_zen_mode(cx))),
                     )
                     .child(
-                        sbtn("st-ro", tr(lang, "status.readOnly").into(), active_readonly)
-                            .on_click(cx.listener(|t, _, _, cx| t.toggle_read_only(cx))),
+                        sbtn(
+                            "st-ro",
+                            Some("icons/lock.svg"),
+                            tr(lang, "status.readOnly").into(),
+                            active_readonly,
+                        )
+                        .on_click(cx.listener(|t, _, _, cx| t.toggle_read_only(cx))),
                     ),
             )
             .child(
@@ -1696,28 +1916,28 @@ impl JotWorkbench {
                     .items_center()
                     .gap(px(4.0))
                     .child(
-                        sbtn("st-theme", self.theme.name.into(), false).on_click(cx.listener(
-                            |t, _, _, cx| {
+                        sbtn("st-theme", Some("icons/palette.svg"), self.theme.name.into(), false)
+                            .on_click(cx.listener(|t, _, _, cx| {
                                 t.settings_modal = Some(SettingsSection::Appearance);
                                 cx.notify();
-                            },
-                        )),
+                            })),
                     )
                     .child(
-                        sbtn("st-eol", line_ending.to_uppercase().into(), false).on_click(
+                        sbtn("st-eol", None, line_ending.to_uppercase().into(), false).on_click(
                             cx.listener(|t, _, _, cx| t.toggle_active_line_ending(cx)),
                         ),
                     )
                     .child(
                         div()
                             .px(px(6.0))
-                            .text_size(px(11.5))
+                            .text_size(px(11.0))
                             .text_color(p.muted)
                             .child(format!("Ln {}, Col {}", ln, col)),
                     )
                     .child(
                         sbtn(
                             "st-wc",
+                            None,
                             format!(
                                 "{} {} · {} {}",
                                 words,
@@ -1774,16 +1994,18 @@ impl JotWorkbench {
         };
 
         div()
+            .id("find-bar-card")
+            .occlude()
             .absolute()
             .top(px(10.0))
             .right(px(20.0))
-            .w(px(390.0))
-            .p(px(8.0))
+            .w(px(400.0))
+            .p(px(9.0))
             .rounded(px(10.0))
             .bg(p.bg)
             .border_1()
             .border_color(p.border)
-            .shadow_md()
+            .shadow_lg()
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -1794,7 +2016,25 @@ impl JotWorkbench {
                     .items_center()
                     .gap(px(5.0))
                     .child(
-                        small_btn("fb-toggle-rep", if self.replace_open { "▾" } else { "▸" }, false)
+                        div()
+                            .id("fb-toggle-rep")
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(p.surface_hover))
+                            .cursor_pointer()
+                            .child(icon(
+                                if self.replace_open {
+                                    "icons/chevron-down.svg"
+                                } else {
+                                    "icons/chevron-right.svg"
+                                },
+                                13.0,
+                                p.muted,
+                            ))
                             .on_click(cx.listener(|t, _, _, cx| {
                                 t.replace_open = !t.replace_open;
                                 cx.notify();
@@ -1821,21 +2061,36 @@ impl JotWorkbench {
                             t.sync_find_query(cx);
                         },
                     )))
-                    .child(small_btn("fb-prev", "↑", false).on_click(cx.listener(|t, _, _, cx| {
-                        t.with_active_editor(cx, |ed, cx| ed.find_next(true, cx));
-                    })))
-                    .child(small_btn("fb-next", "↓", false).on_click(cx.listener(|t, _, _, cx| {
-                        t.with_active_editor(cx, |ed, cx| ed.find_next(false, cx));
-                    })))
-                    .child(small_btn("fb-close", "×", false).on_click(cx.listener(
+                    .child(small_btn("fb-prev", "↑", false).on_click(cx.listener(
                         |t, _, _, cx| {
-                            t.find_open = false;
-                            t.with_active_editor(cx, |ed, cx| {
-                                ed.update_find(String::new(), false, false, cx)
-                            });
-                            cx.notify();
+                            t.with_active_editor(cx, |ed, cx| ed.find_next(true, cx));
                         },
-                    ))),
+                    )))
+                    .child(small_btn("fb-next", "↓", false).on_click(cx.listener(
+                        |t, _, _, cx| {
+                            t.with_active_editor(cx, |ed, cx| ed.find_next(false, cx));
+                        },
+                    )))
+                    .child(
+                        div()
+                            .id("fb-close")
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(|s| s.bg(p.surface_hover))
+                            .cursor_pointer()
+                            .child(icon("icons/x.svg", 13.0, p.muted))
+                            .on_click(cx.listener(|t, _, _, cx| {
+                                t.find_open = false;
+                                t.with_active_editor(cx, |ed, cx| {
+                                    ed.update_find(String::new(), false, false, cx)
+                                });
+                                cx.notify();
+                            })),
+                    ),
             )
             .when(self.replace_open, |d| {
                 d.child(
@@ -1844,22 +2099,26 @@ impl JotWorkbench {
                         .flex_row()
                         .items_center()
                         .gap(px(5.0))
-                        .pl(px(26.0))
+                        .pl(px(29.0))
                         .child(div().flex_1().min_w_0().child(self.replace_input.clone()))
-                        .child(small_btn("fb-rep", tr(lang, "find.replace"), false).on_click(
-                            cx.listener(|t, _, _, cx| {
-                                let rep = t.replace_input.read(cx).text().to_string();
-                                t.with_active_editor(cx, |ed, cx| ed.replace_current(&rep, cx));
-                            }),
-                        ))
-                        .child(small_btn("fb-rep-all", tr(lang, "find.replaceAll"), false).on_click(
-                            cx.listener(|t, _, _, cx| {
-                                let rep = t.replace_input.read(cx).text().to_string();
-                                t.with_active_editor(cx, |ed, cx| {
-                                    ed.replace_all(&rep, cx);
-                                });
-                            }),
-                        )),
+                        .child(
+                            small_btn("fb-rep", tr(lang, "find.replace"), false).on_click(
+                                cx.listener(|t, _, _, cx| {
+                                    let rep = t.replace_input.read(cx).text().to_string();
+                                    t.with_active_editor(cx, |ed, cx| ed.replace_current(&rep, cx));
+                                }),
+                            ),
+                        )
+                        .child(
+                            small_btn("fb-rep-all", tr(lang, "find.replaceAll"), false).on_click(
+                                cx.listener(|t, _, _, cx| {
+                                    let rep = t.replace_input.read(cx).text().to_string();
+                                    t.with_active_editor(cx, |ed, cx| {
+                                        ed.replace_all(&rep, cx);
+                                    });
+                                }),
+                            ),
+                        ),
                 )
             })
     }

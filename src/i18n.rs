@@ -143,6 +143,15 @@ fn en(key: &str) -> Option<&'static str> {
 
         // Settings Modal
         "settings.title" => "Preferences",
+        "settings.back" => "Back to Editor",
+        "settings.group.general" => "General",
+        "settings.group.appearance" => "Theme & Mode",
+        "settings.group.typography" => "Typography & Layout",
+        "settings.group.workspace" => "Interface Chrome",
+        "settings.group.typing" => "Smart Typing",
+        "settings.group.formatting" => "Code & Formatting",
+        "settings.group.storage" => "Files & Assets",
+        "settings.group.shortcuts" => "Keyboard Shortcuts",
         "settings.nav.general" => "General",
         "settings.nav.appearance" => "Appearance",
         "settings.nav.editor" => "Editor & Markdown",
@@ -392,6 +401,15 @@ fn zh(key: &str) -> Option<&'static str> {
 
         // Settings Modal
         "settings.title" => "偏好设置",
+        "settings.back" => "返回编辑器",
+        "settings.group.general" => "基础设置",
+        "settings.group.appearance" => "主题与外观模式",
+        "settings.group.typography" => "正文排版与版心",
+        "settings.group.workspace" => "界面元素",
+        "settings.group.typing" => "智能输入辅助",
+        "settings.group.formatting" => "代码块与格式",
+        "settings.group.storage" => "文件保存与图片",
+        "settings.group.shortcuts" => "常用快捷键一览",
         "settings.nav.general" => "通用",
         "settings.nav.appearance" => "外观与主题",
         "settings.nav.editor" => "编辑器与 Markdown",

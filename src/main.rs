@@ -15,6 +15,7 @@ use gpui::{
 };
 use gpui_platform::application;
 
+use crate::ui::icons::JotAssets;
 use crate::ui::menus::{AppQuit, register_keybindings};
 use crate::ui::workbench::JotWorkbench;
 
@@ -28,7 +29,7 @@ fn main() {
 
     let (open_tx, open_rx) = async_channel::unbounded::<Vec<String>>();
 
-    let app = application();
+    let app = application().with_assets(JotAssets);
     app.on_open_urls(move |urls| {
         let _ = open_tx.try_send(urls);
     });

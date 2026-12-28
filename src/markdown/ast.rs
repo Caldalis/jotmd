@@ -657,6 +657,9 @@ pub struct InlineStyle {
 #[derive(Debug, Clone)]
 pub struct InlineSegment {
     pub raw_range: Range<usize>,
+    /// Full range of the enclosing inline formatted construct (e.g. `**bold**` or `[a](b)`),
+    /// used for per-span inline syntax expansion when the cursor enters a single span.
+    pub span_range: Range<usize>,
     pub style: InlineStyle,
     pub visible_when_inactive: bool,
 }
@@ -674,10 +677,43 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
         if start < end {
             segs.push(InlineSegment {
                 raw_range: start..end,
+                span_range: start..end,
                 style: InlineStyle::default(),
                 visible_when_inactive: true,
             });
         }
+    };
+
+    let push_wrapped = |segs: &mut Vec<InlineSegment>,
+                        open: Range<usize>,
+                        inner: Range<usize>,
+                        close: Range<usize>,
+                        style: InlineStyle| {
+        let span = open.start..close.end;
+        segs.push(InlineSegment {
+            raw_range: open,
+            span_range: span.clone(),
+            style: InlineStyle {
+                is_syntax_marker: true,
+                ..Default::default()
+            },
+            visible_when_inactive: false,
+        });
+        segs.push(InlineSegment {
+            raw_range: inner,
+            span_range: span.clone(),
+            style,
+            visible_when_inactive: true,
+        });
+        segs.push(InlineSegment {
+            raw_range: close,
+            span_range: span,
+            style: InlineStyle {
+                is_syntax_marker: true,
+                ..Default::default()
+            },
+            visible_when_inactive: false,
+        });
     };
 
     while i < len {
@@ -707,30 +743,16 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
             }
             if let Some(close) = close_pos {
                 flush_plain(&mut segs, plain_start, i);
-                segs.push(InlineSegment {
-                    raw_range: i..search_from,
-                    style: InlineStyle {
-                        is_syntax_marker: true,
-                        ..Default::default()
-                    },
-                    visible_when_inactive: false,
-                });
-                segs.push(InlineSegment {
-                    raw_range: search_from..close,
-                    style: InlineStyle {
+                push_wrapped(
+                    &mut segs,
+                    i..search_from,
+                    search_from..close,
+                    close..(close + tick_count),
+                    InlineStyle {
                         code: true,
                         ..Default::default()
                     },
-                    visible_when_inactive: true,
-                });
-                segs.push(InlineSegment {
-                    raw_range: close..(close + tick_count),
-                    style: InlineStyle {
-                        is_syntax_marker: true,
-                        ..Default::default()
-                    },
-                    visible_when_inactive: false,
-                });
+                );
                 i = close + tick_count;
                 plain_start = i;
                 continue;
@@ -743,31 +765,17 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                 let close = i + 1 + rel_close;
                 if close > i + 1 {
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 1),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 1)..close,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 1),
+                        (i + 1)..close,
+                        close..(close + 1),
+                        InlineStyle {
                             math: true,
                             italic: true,
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: close..(close + 1),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = close + 1;
                     plain_start = i;
                     continue;
@@ -781,31 +789,17 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                 let close = i + 3 + rel_close;
                 if close > i + 3 {
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 3),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 3)..close,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 3),
+                        (i + 3)..close,
+                        close..(close + 3),
+                        InlineStyle {
                             bold: true,
                             italic: true,
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: close..(close + 3),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = close + 3;
                     plain_start = i;
                     continue;
@@ -820,30 +814,16 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                 let close = i + 2 + rel_close;
                 if close > i + 2 {
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 2),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 2)..close,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 2),
+                        (i + 2)..close,
+                        close..(close + 2),
+                        InlineStyle {
                             bold: true,
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: close..(close + 2),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = close + 2;
                     plain_start = i;
                     continue;
@@ -857,30 +837,16 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                 let close = i + 2 + rel_close;
                 if close > i + 2 {
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 2),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 2)..close,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 2),
+                        (i + 2)..close,
+                        close..(close + 2),
+                        InlineStyle {
                             strikethrough: true,
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: close..(close + 2),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = close + 2;
                     plain_start = i;
                     continue;
@@ -894,30 +860,16 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                 let close = i + 2 + rel_close;
                 if close > i + 2 {
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 2),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 2)..close,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 2),
+                        (i + 2)..close,
+                        close..(close + 2),
+                        InlineStyle {
                             highlight: true,
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: close..(close + 2),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = close + 2;
                     plain_start = i;
                     continue;
@@ -930,30 +882,16 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
             if let Some(rel_close) = text[i + 3..].find("</u>") {
                 let close = i + 3 + rel_close;
                 flush_plain(&mut segs, plain_start, i);
-                segs.push(InlineSegment {
-                    raw_range: i..(i + 3),
-                    style: InlineStyle {
-                        is_syntax_marker: true,
-                        ..Default::default()
-                    },
-                    visible_when_inactive: false,
-                });
-                segs.push(InlineSegment {
-                    raw_range: (i + 3)..close,
-                    style: InlineStyle {
+                push_wrapped(
+                    &mut segs,
+                    i..(i + 3),
+                    (i + 3)..close,
+                    close..(close + 4),
+                    InlineStyle {
                         underline: true,
                         ..Default::default()
                     },
-                    visible_when_inactive: true,
-                });
-                segs.push(InlineSegment {
-                    raw_range: close..(close + 4),
-                    style: InlineStyle {
-                        is_syntax_marker: true,
-                        ..Default::default()
-                    },
-                    visible_when_inactive: false,
-                });
+                );
                 i = close + 4;
                 plain_start = i;
                 continue;
@@ -966,30 +904,16 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                 let close = i + 1 + rel_close;
                 if close > i + 1 && !text[i + 1..close].starts_with(' ') {
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 1),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 1)..close,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 1),
+                        (i + 1)..close,
+                        close..(close + 1),
+                        InlineStyle {
                             italic: true,
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: close..(close + 1),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = close + 1;
                     plain_start = i;
                     continue;
@@ -1005,31 +929,17 @@ pub fn parse_inline_segments(text: &str) -> Vec<InlineSegment> {
                     let end = mid + 2 + rel_end;
                     let url = text[mid + 2..end].trim().to_string();
                     flush_plain(&mut segs, plain_start, i);
-                    segs.push(InlineSegment {
-                        raw_range: i..(i + 1),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: (i + 1)..mid,
-                        style: InlineStyle {
+                    push_wrapped(
+                        &mut segs,
+                        i..(i + 1),
+                        (i + 1)..mid,
+                        mid..(end + 1),
+                        InlineStyle {
                             underline: true,
                             link_url: Some(url),
                             ..Default::default()
                         },
-                        visible_when_inactive: true,
-                    });
-                    segs.push(InlineSegment {
-                        raw_range: mid..(end + 1),
-                        style: InlineStyle {
-                            is_syntax_marker: true,
-                            ..Default::default()
-                        },
-                        visible_when_inactive: false,
-                    });
+                    );
                     i = end + 1;
                     plain_start = i;
                     continue;
