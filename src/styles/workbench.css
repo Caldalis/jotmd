@@ -981,13 +981,17 @@ body,
 }
 
 .wb-settings-nav {
-  width: 196px;
+  width: 212px;
+  flex-shrink: 0;
+  min-width: 0;
   background: var(--sidebar-bg);
   border-right: 1px solid var(--border-color);
-  padding: 14px 10px;
+  padding: 14px 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 3px;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .wb-settings-nav-title {
@@ -1010,6 +1014,10 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
+  white-space: nowrap;
+}
+.wb-settings-nav-item svg {
+  flex-shrink: 0;
 }
 .wb-settings-nav-item:hover {
   background: var(--surface-hover);
@@ -1020,17 +1028,90 @@ body,
   font-weight: 600;
 }
 
+.wb-settings-footer {
+  margin-top: auto;
+  padding: 10px 6px 2px;
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 65%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wb-settings-footer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.wb-settings-footer-label {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted-color);
+}
+
+.wb-settings-footer-copied {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--accent-color);
+  flex-shrink: 0;
+}
+
+.wb-settings-footer-path {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+  background: color-mix(in srgb, var(--bg-color) 65%, transparent);
+  color: var(--muted-color);
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.wb-settings-footer-path:hover {
+  background: var(--surface-hover);
+  border-color: color-mix(in srgb, var(--accent-color) 45%, transparent);
+  color: var(--text-color);
+}
+
 .wb-settings-content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: 20px 26px;
 }
 
+.wb-settings-content-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
 .wb-settings-section-title {
-  margin: 0 0 16px;
+  margin: 0;
   font-size: 17px;
   font-weight: 600;
   color: var(--heading-color);
+}
+
+.wb-settings-content code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  background: var(--inline-code-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 .wb-setting-row {

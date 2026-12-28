@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   FileText,
   Globe,
@@ -63,6 +63,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const { t } = useI18n();
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [copiedPath, setCopiedPath] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyConfigPath = () => {
+    void navigator.clipboard?.writeText('~/.config/jotmd/settings.toml').then(() => {
+      setCopiedPath(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedPath(false);
+        copyTimerRef.current = null;
+      }, 1600);
+    });
+  };
 
   const patchGeneral = (partial: Partial<AppSettings['general']>) =>
     onUpdate({ ...settings, general: { ...settings.general, ...partial } });
@@ -129,22 +152,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {it.label}
             </button>
           ))}
-          <div
-            style={{
-              marginTop: 'auto',
-              padding: '8px 10px',
-              fontSize: 11,
-              color: 'var(--muted-color)',
-            }}
-          >
-            {t('settings.configNote')}
-            <br />
-            <code>~/.config/jotmd/settings.toml</code>
+          <div className="wb-settings-footer">
+            <div className="wb-settings-footer-head">
+              <span className="wb-settings-footer-label">{t('settings.configNote')}</span>
+              {copiedPath && (
+                <span className="wb-settings-footer-copied">{t('settings.copied')}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="wb-settings-footer-path"
+              title={t('settings.copyConfigPath')}
+              onClick={handleCopyConfigPath}
+            >
+              ~/.config/<wbr />jotmd/<wbr />settings.toml
+            </button>
           </div>
         </nav>
 
         <div className="wb-settings-content">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="wb-settings-content-header">
             <h2 className="wb-settings-section-title">
               {navItems.find((n) => n.id === section)?.label}
             </h2>
