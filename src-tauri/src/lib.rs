@@ -9,6 +9,7 @@ mod watcher;
 
 use std::path::Path;
 use std::sync::Mutex;
+#[allow(unused_imports)]
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::fs_ops::{FileNode, ReadFileResult};
@@ -288,18 +289,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building JotMD");
 
-    app.run(|app_handle, event| {
+    app.run(|_app_handle, _event| {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if let tauri::RunEvent::Opened { urls } = event {
+        if let tauri::RunEvent::Opened { urls } = _event {
             let paths: Vec<String> = urls
                 .into_iter()
                 .filter_map(|u| u.to_file_path().ok())
                 .map(|p| p.to_string_lossy().to_string())
                 .collect();
             if !paths.is_empty() {
-                app_handle.state::<PendingOpenFiles>().push_all(&paths);
-                let _ = app_handle.emit("app:open-files", paths);
-                if let Some(win) = app_handle.get_webview_window("main") {
+                _app_handle.state::<PendingOpenFiles>().push_all(&paths);
+                let _ = _app_handle.emit("app:open-files", paths);
+                if let Some(win) = _app_handle.get_webview_window("main") {
                     let _ = win.unminimize();
                     let _ = win.show();
                     let _ = win.set_focus();
