@@ -27,6 +27,7 @@ pub struct AppearanceSettings {
     pub font_size: u32,
     pub line_height: f32,
     pub content_width: u32,
+    pub auto_fit_width: bool,
     pub paragraph_spacing: f32,
     pub show_toolbar: bool,
     pub status_bar: bool,
@@ -45,6 +46,7 @@ impl Default for AppearanceSettings {
             font_size: 16,
             line_height: 1.65,
             content_width: 820,
+            auto_fit_width: true,
             paragraph_spacing: 0.85,
             show_toolbar: false,
             status_bar: true,
@@ -196,8 +198,29 @@ mod tests {
     #[test]
     fn roundtrip_default_settings_toml() {
         let defaults = AppSettings::default();
+        assert!(defaults.appearance.auto_fit_width);
         let serialized = toml::to_string_pretty(&defaults).expect("serialize toml");
         let parsed: AppSettings = toml::from_str(&serialized).expect("deserialize toml");
         assert_eq!(parsed, defaults);
+    }
+
+    #[test]
+    fn legacy_settings_toml_defaults_to_auto_fit_width() {
+        let legacy = r#"
+[appearance]
+contentWidth = 960
+"#;
+        let parsed: AppSettings = toml::from_str(legacy).expect("deserialize legacy toml");
+        assert!(parsed.appearance.auto_fit_width);
+        assert_eq!(parsed.appearance.content_width, 960);
+
+        let fixed = r#"
+[appearance]
+contentWidth = 760
+autoFitWidth = false
+"#;
+        let parsed_fixed: AppSettings = toml::from_str(fixed).expect("deserialize fixed toml");
+        assert!(!parsed_fixed.appearance.auto_fit_width);
+        assert_eq!(parsed_fixed.appearance.content_width, 760);
     }
 }

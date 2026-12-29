@@ -1949,6 +1949,7 @@ fn apply_underline_to_runs(runs: &[TextRun], marked: Range<usize>, color: Hsla) 
 struct EditorFrameHook {
     editor: Entity<MarkdownEditor>,
     paint_cache: Rc<RefCell<EditorPaintCache>>,
+    rendered_viewport_w: f32,
 }
 
 impl Element for EditorFrameHook {
@@ -2000,6 +2001,17 @@ impl Element for EditorFrameHook {
         let fh = self.editor.read(cx).focus_handle.clone();
         window.handle_input(&fh, ElementInputHandler::new(bounds, self.editor.clone()), cx);
         self.paint_cache.borrow_mut().canvas_bounds = Some(bounds);
+
+        let (source_mode, actual_w) = {
+            let ed = self.editor.read(cx);
+            (ed.source_mode, f32::from(ed.scroll_handle.bounds().size.width))
+        };
+        if !source_mode && actual_w > 10.0 && (actual_w - self.rendered_viewport_w).abs() > 2.0 {
+            let editor_id = self.editor.entity_id();
+            window.on_next_frame(move |_, cx| {
+                cx.notify(editor_id);
+            });
+        }
     }
 }
 
@@ -2419,12 +2431,14 @@ impl MarkdownEditor {
         let mono = self.mono_font();
         let highlighted = highlight_code_lines(&self.content, "md", self.theme.is_dark, &mono, p.text);
 
+        let auto_fit = self.settings.appearance.auto_fit_width;
+        let fixed_source_w = ((self.settings.appearance.content_width as f32 + 120.0).max(860.0)) * zoom;
+
         let mut container = div()
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(((self.settings.appearance.content_width as f32 + 120.0).max(860.0)) * zoom))
-            .mx_auto()
+            .when(!auto_fit, |d| d.max_w(px(fixed_source_w)).mx_auto())
             .px(px(28.0 * zoom))
             .pt(px(24.0 * zoom))
             .pb(px(260.0 * zoom));
@@ -2471,12 +2485,30 @@ impl MarkdownEditor {
         container
     }
 
-    fn render_wysiwyg_mode(&mut self, is_focused: bool, cx: &mut Context<Self>) -> gpui::Div {
+    fn render_wysiwyg_mode(
+        &mut self,
+        is_focused: bool,
+        viewport_w: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let p = self.theme.palette;
         let zoom = self.settings.view.zoom_level.clamp(0.7, 1.5);
         let base_fs = (self.settings.appearance.font_size as f32) * zoom;
         let base_lh = self.settings.appearance.line_height;
-        let content_w = (self.settings.appearance.content_width as f32) * zoom;
+        let auto_fit = self.settings.appearance.auto_fit_width;
+        let fixed_content_w = (self.settings.appearance.content_width as f32) * zoom;
+        let effective_content_w = if auto_fit {
+            if viewport_w > 10.0 {
+                viewport_w
+            } else {
+                (f32::from(window.viewport_size().width) * 0.6).max(fixed_content_w)
+            }
+        } else if viewport_w > 10.0 {
+            fixed_content_w.min(viewport_w)
+        } else {
+            fixed_content_w
+        };
         let cursor = self.cursor_offset();
         let auto_num = self.settings.editor.auto_numbering;
         let show_fence_ln = self.settings.editor.show_line_numbers_for_fence;
@@ -2487,8 +2519,7 @@ impl MarkdownEditor {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(px(content_w))
-            .mx_auto()
+            .when(!auto_fit, |d| d.max_w(px(fixed_content_w)).mx_auto())
             .px(px(48.0 * zoom))
             .pt(px(36.0 * zoom))
             .pb(px(300.0 * zoom));
@@ -2882,7 +2913,8 @@ impl MarkdownEditor {
 
                     let preview = match rendered {
                         Ok(g) => {
-                            let w = (g.logical_width * zoom).min((content_w - 80.0 * zoom).max(120.0));
+                            let w = (g.logical_width * zoom)
+                                .min((effective_content_w - 116.0 * zoom).max(120.0));
                             let scale = if g.logical_width > 0.0 {
                                 w / g.logical_width
                             } else {
@@ -2967,7 +2999,7 @@ impl MarkdownEditor {
 
                     let diagram_box = match rendered {
                         Ok(g) => {
-                            let max_w = (content_w - 110.0 * zoom).max(240.0);
+                            let max_w = (effective_content_w - 120.0 * zoom).max(200.0);
                             let desired_w = g.logical_width * zoom;
                             let scale = if desired_w > max_w {
                                 max_w / g.logical_width
@@ -3349,7 +3381,7 @@ impl MarkdownEditor {
                     } else {
                         let content = match loaded {
                             Ok(g) => {
-                                let max_w = (content_w - 96.0).max(200.0);
+                                let max_w = (effective_content_w - 96.0 * zoom).max(200.0);
                                 let scale = if g.logical_width > max_w {
                                     max_w / g.logical_width
                                 } else {
@@ -3557,11 +3589,12 @@ impl Render for MarkdownEditor {
 
         let is_focused = self.focus_handle.is_focused(window);
         let bg = self.theme.palette.bg;
+        let viewport_w = f32::from(self.scroll_handle.bounds().size.width);
 
         let body = if self.source_mode {
             self.render_source_mode(is_focused)
         } else {
-            self.render_wysiwyg_mode(is_focused, cx)
+            self.render_wysiwyg_mode(is_focused, viewport_w, window, cx)
         };
 
         div()
@@ -3648,6 +3681,7 @@ impl Render for MarkdownEditor {
             .child(EditorFrameHook {
                 editor: cx.entity(),
                 paint_cache: self.paint_cache.clone(),
+                rendered_viewport_w: viewport_w,
             })
             .child(body)
     }

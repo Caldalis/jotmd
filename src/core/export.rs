@@ -21,8 +21,17 @@ pub fn render_markdown_to_html_fragment(markdown: &str) -> String {
     markdown_to_html(markdown, &opts)
 }
 
-pub fn build_theme_export_css(theme: &ResolvedTheme, font_size: u32, line_height: f32, content_width: u32) -> String {
+pub fn build_theme_export_css(
+    theme: &ResolvedTheme,
+    font_size: u32,
+    line_height: f32,
+    content_width: Option<u32>,
+) -> String {
     let p = &theme.palette;
+    let max_width_css = match content_width {
+        Some(w) => format!("{w}px"),
+        None => "100%".to_string(),
+    };
     format!(
         r#":root {{
   --bg: {bg};
@@ -49,7 +58,7 @@ body {{
   line-height: {line_height};
   -webkit-font-smoothing: antialiased;
 }}
-.jot-export-container {{ max-width: {content_width}px; margin: 0 auto; }}
+.jot-export-container {{ max-width: {max_width_css}; margin: 0 auto; }}
 h1, h2, h3, h4, h5, h6 {{ color: var(--heading); margin: 1.4em 0 0.6em; line-height: 1.3; font-weight: 650; }}
 h1 {{ font-size: 2.05em; padding-bottom: 0.25em; border-bottom: 1px solid var(--border); }}
 h2 {{ font-size: 1.55em; padding-bottom: 0.2em; border-bottom: 1px solid var(--border); }}
@@ -83,7 +92,7 @@ hr {{ border: none; border-top: 1px solid var(--border); margin: 1.8em 0; }}
         th_bg = color_to_css_hex(p.th_bg),
         font_size = font_size,
         line_height = line_height,
-        content_width = content_width,
+        max_width_css = max_width_css,
     )
 }
 
@@ -130,4 +139,21 @@ pub fn export_html_file(
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     fs::write(output_path, full_html.as_bytes()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::settings::AppearanceSettings;
+    use crate::themes::resolve_theme;
+
+    #[test]
+    fn export_css_supports_auto_fit_and_fixed_width() {
+        let theme = resolve_theme(&AppearanceSettings::default(), false);
+        let auto_css = build_theme_export_css(&theme, 16, 1.65, None);
+        assert!(auto_css.contains("max-width: 100%"));
+
+        let fixed_css = build_theme_export_css(&theme, 16, 1.65, Some(820));
+        assert!(fixed_css.contains("max-width: 820px"));
+    }
 }

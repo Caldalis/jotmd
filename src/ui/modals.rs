@@ -1119,6 +1119,96 @@ impl JotWorkbench {
 
         let zoom_pct = (self.zoom_level() * 100.0).round() as u32;
         let zoomed = zoom_pct != 100;
+        let width_mode_opts = [
+            ("auto", tr(lang, "settings.contentWidth.auto")),
+            ("fixed", tr(lang, "settings.contentWidth.fixed")),
+        ];
+        let active_width_mode = if self.settings.appearance.auto_fit_width {
+            "auto"
+        } else {
+            "fixed"
+        };
+
+        let mut typography_rows = vec![
+            self.setting_row(
+                tr(lang, "settings.fontSize"),
+                None,
+                self.stepper_control(
+                    "set-fs",
+                    format!("{}px", self.settings.appearance.font_size),
+                    |this, cx| {
+                        this.settings.appearance.font_size =
+                            this.settings.appearance.font_size.saturating_sub(1).max(12);
+                        this.persist_and_sync_settings(cx);
+                    },
+                    |this, cx| {
+                        this.settings.appearance.font_size =
+                            (this.settings.appearance.font_size + 1).min(24);
+                        this.persist_and_sync_settings(cx);
+                    },
+                    cx,
+                ),
+            ),
+            self.setting_row(
+                tr(lang, "settings.lineHeight"),
+                None,
+                self.stepper_control(
+                    "set-lh",
+                    format!("{:.2}", self.settings.appearance.line_height),
+                    |this, cx| {
+                        this.settings.appearance.line_height =
+                            (this.settings.appearance.line_height - 0.05).max(1.3);
+                        this.persist_and_sync_settings(cx);
+                    },
+                    |this, cx| {
+                        this.settings.appearance.line_height =
+                            (this.settings.appearance.line_height + 0.05).min(2.2);
+                        this.persist_and_sync_settings(cx);
+                    },
+                    cx,
+                ),
+            ),
+            self.setting_row(
+                tr(lang, "settings.contentWidth"),
+                Some(tr(lang, "settings.contentWidthDesc")),
+                self.segmented_choice(
+                    "set-cw-mode",
+                    &width_mode_opts,
+                    active_width_mode,
+                    |this, v, cx| {
+                        this.settings.appearance.auto_fit_width = v == "auto";
+                        this.persist_and_sync_settings(cx);
+                    },
+                    cx,
+                ),
+            ),
+        ];
+
+        if !self.settings.appearance.auto_fit_width {
+            typography_rows.push(self.setting_row(
+                tr(lang, "settings.maxContentWidth"),
+                Some(tr(lang, "settings.maxContentWidthDesc")),
+                self.stepper_control(
+                    "set-cw",
+                    format!("{}px", self.settings.appearance.content_width),
+                    |this, cx| {
+                        this.settings.appearance.content_width = this
+                            .settings
+                            .appearance
+                            .content_width
+                            .saturating_sub(40)
+                            .max(560);
+                        this.persist_and_sync_settings(cx);
+                    },
+                    |this, cx| {
+                        this.settings.appearance.content_width =
+                            (this.settings.appearance.content_width + 40).min(1600);
+                        this.persist_and_sync_settings(cx);
+                    },
+                    cx,
+                ),
+            ));
+        }
 
         div()
             .flex()
@@ -1199,69 +1289,7 @@ impl JotWorkbench {
             .child(self.settings_group(
                 tr(lang, "settings.group.typography"),
                 card_bg,
-                vec![
-                    self.setting_row(
-                        tr(lang, "settings.fontSize"),
-                        None,
-                        self.stepper_control(
-                            "set-fs",
-                            format!("{}px", self.settings.appearance.font_size),
-                            |this, cx| {
-                                this.settings.appearance.font_size =
-                                    this.settings.appearance.font_size.saturating_sub(1).max(12);
-                                this.persist_and_sync_settings(cx);
-                            },
-                            |this, cx| {
-                                this.settings.appearance.font_size =
-                                    (this.settings.appearance.font_size + 1).min(24);
-                                this.persist_and_sync_settings(cx);
-                            },
-                            cx,
-                        ),
-                    ),
-                    self.setting_row(
-                        tr(lang, "settings.lineHeight"),
-                        None,
-                        self.stepper_control(
-                            "set-lh",
-                            format!("{:.2}", self.settings.appearance.line_height),
-                            |this, cx| {
-                                this.settings.appearance.line_height =
-                                    (this.settings.appearance.line_height - 0.05).max(1.3);
-                                this.persist_and_sync_settings(cx);
-                            },
-                            |this, cx| {
-                                this.settings.appearance.line_height =
-                                    (this.settings.appearance.line_height + 0.05).min(2.2);
-                                this.persist_and_sync_settings(cx);
-                            },
-                            cx,
-                        ),
-                    ),
-                    self.setting_row(
-                        tr(lang, "settings.contentWidth"),
-                        None,
-                        self.stepper_control(
-                            "set-cw",
-                            format!("{}px", self.settings.appearance.content_width),
-                            |this, cx| {
-                                this.settings.appearance.content_width = this
-                                    .settings
-                                    .appearance
-                                    .content_width
-                                    .saturating_sub(40)
-                                    .max(560);
-                                this.persist_and_sync_settings(cx);
-                            },
-                            |this, cx| {
-                                this.settings.appearance.content_width =
-                                    (this.settings.appearance.content_width + 40).min(1200);
-                                this.persist_and_sync_settings(cx);
-                            },
-                            cx,
-                        ),
-                    ),
-                ],
+                typography_rows,
             ))
             .child(self.settings_group(
                 tr(lang, "settings.group.workspace"),

@@ -32,9 +32,9 @@ use crate::ui::menus::{
     FormatCjkSpacing, OpenCommandPalette, OpenFind, OpenFindReplace, OpenGlobalSearch,
     OpenPreferences, OpenQuickOpen, OpenReferenceDoc, OpenWelcomeDoc, SetLangEn, SetLangZh,
     TabClose, ThemeGithub, ThemeGothic, ThemeNewsprint, ThemeNight, ThemePastel, ThemePixyll,
-    ThemeWhitey, ToggleDetailPanel, ToggleFocusMode, ToggleSidebar, ToggleSourceMode,
-    ToggleSplitView, ToggleToolbar, ToggleTypewriterMode, ToggleZenMode, ZoomIn, ZoomOut,
-    ZoomReset, apply_native_menus,
+    ThemeWhitey, ToggleAutoFitWidth, ToggleDetailPanel, ToggleFocusMode, ToggleSidebar,
+    ToggleSourceMode, ToggleSplitView, ToggleToolbar, ToggleTypewriterMode, ToggleZenMode, ZoomIn,
+    ZoomOut, ZoomReset, apply_native_menus,
 };
 use crate::ui::text_field::{TextField, TextFieldEvent};
 
@@ -182,7 +182,7 @@ impl JotWorkbench {
         );
         let theme = resolve_theme(&settings.appearance, system_dark);
         let lang = ResolvedLang::resolve(&settings.general.language);
-        apply_native_menus(cx, lang, theme.id);
+        apply_native_menus(cx, lang, theme.id, settings.appearance.auto_fit_width);
 
         let file_filter = cx.new(|cx| TextField::new(tr(lang, "sidebar.filterFiles"), cx));
         let search_input = cx.new(|cx| TextField::new(tr(lang, "sidebar.searchPlaceholder"), cx));
@@ -882,11 +882,13 @@ impl JotWorkbench {
         let suggested = format!("{}.html", title);
         let markdown = tab.editor.read(cx).content().to_string();
         let css = if styled {
+            let export_width = (!self.settings.appearance.auto_fit_width)
+                .then_some(self.settings.appearance.content_width);
             Some(build_theme_export_css(
                 &self.theme,
                 self.settings.appearance.font_size,
                 self.settings.appearance.line_height,
-                self.settings.appearance.content_width,
+                export_width,
             ))
         } else {
             None
@@ -917,11 +919,13 @@ impl JotWorkbench {
         };
         let title = tab.title.trim_end_matches(".md").to_string();
         let markdown = tab.editor.read(cx).content().to_string();
+        let export_width = (!self.settings.appearance.auto_fit_width)
+            .then_some(self.settings.appearance.content_width);
         let css = build_theme_export_css(
             &self.theme,
             self.settings.appearance.font_size,
             self.settings.appearance.line_height,
-            self.settings.appearance.content_width,
+            export_width,
         );
         let preview_path = std::env::temp_dir().join("jotmd-print-preview.html");
         if export_html_file(&preview_path, &title, &markdown, Some(&css)).is_ok() {
@@ -1105,6 +1109,17 @@ impl JotWorkbench {
         cx.notify();
     }
 
+    pub fn toggle_auto_fit_width(&mut self, cx: &mut Context<Self>) {
+        self.settings.appearance.auto_fit_width = !self.settings.appearance.auto_fit_width;
+        self.persist_and_sync_settings(cx);
+        let label = if self.settings.appearance.auto_fit_width {
+            tr(self.lang, "settings.contentWidth.auto")
+        } else {
+            tr(self.lang, "settings.contentWidth.fixed")
+        };
+        self.show_toast(label, cx);
+    }
+
     pub fn toggle_active_line_ending(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             tab.line_ending = if tab.line_ending == "lf" {
@@ -1184,7 +1199,12 @@ impl JotWorkbench {
         self.settings.general.language = lang_setting.to_string();
         self.lang = ResolvedLang::resolve(&self.settings.general.language);
         let _ = save_settings(&self.settings);
-        apply_native_menus(cx, self.lang, self.theme.id);
+        apply_native_menus(
+            cx,
+            self.lang,
+            self.theme.id,
+            self.settings.appearance.auto_fit_width,
+        );
         self.update_field_placeholders(cx);
         self.show_toast(self.lang.display_name(), cx);
         cx.notify();
@@ -1277,7 +1297,12 @@ impl JotWorkbench {
             self.theme_cache_dirty = true;
         }
         self.theme = next;
-        apply_native_menus(cx, self.lang, self.theme.id);
+        apply_native_menus(
+            cx,
+            self.lang,
+            self.theme.id,
+            self.settings.appearance.auto_fit_width,
+        );
         self.apply_colors_to_fields(cx);
         for tab in &self.tabs {
             tab.editor
@@ -1336,6 +1361,7 @@ impl JotWorkbench {
             PaletteCommand { id: "sidebar", category: "View", label: tr(lang, "menu.sidebar").into(), shortcut: "⌘⇧L" },
             PaletteCommand { id: "detail", category: "View", label: tr(lang, "menu.detail").into(), shortcut: "⌘⇧1" },
             PaletteCommand { id: "toolbar", category: "View", label: tr(lang, "menu.toolbar").into(), shortcut: "" },
+            PaletteCommand { id: "autofit", category: "View", label: tr(lang, "menu.autoFitWidth").into(), shortcut: "" },
             PaletteCommand { id: "zoom:in", category: "View", label: tr(lang, "menu.zoomIn").into(), shortcut: "⌘=" },
             PaletteCommand { id: "zoom:out", category: "View", label: tr(lang, "menu.zoomOut").into(), shortcut: "⌘-" },
             PaletteCommand { id: "zoom:reset", category: "View", label: tr(lang, "menu.zoomReset").into(), shortcut: "⌘⇧0" },
@@ -1445,6 +1471,7 @@ impl JotWorkbench {
             "sidebar" => self.toggle_sidebar(cx),
             "detail" => self.toggle_detail_panel(cx),
             "toolbar" => self.toggle_toolbar(cx),
+            "autofit" => self.toggle_auto_fit_width(cx),
             "zoom:in" => self.zoom_in(cx),
             "zoom:out" => self.zoom_out(cx),
             "zoom:reset" => self.zoom_reset(cx),
@@ -1566,6 +1593,7 @@ impl Render for JotWorkbench {
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &ToggleDetailPanel, _, cx| this.toggle_detail_panel(cx)))
             .on_action(cx.listener(|this, _: &ToggleToolbar, _, cx| this.toggle_toolbar(cx)))
+            .on_action(cx.listener(|this, _: &ToggleAutoFitWidth, _, cx| this.toggle_auto_fit_width(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_in(cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_out(cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom_reset(cx)))

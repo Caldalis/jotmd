@@ -38,6 +38,7 @@ actions!(
         ToggleSidebar,
         ToggleDetailPanel,
         ToggleToolbar,
+        ToggleAutoFitWidth,
         ZoomIn,
         ZoomOut,
         ZoomReset,
@@ -177,7 +178,12 @@ pub fn register_keybindings(cx: &mut App) {
     ]);
 }
 
-pub fn apply_native_menus(cx: &mut App, lang: ResolvedLang, active_theme_id: &str) {
+pub fn apply_native_menus(
+    cx: &mut App,
+    lang: ResolvedLang,
+    active_theme_id: &str,
+    auto_fit_width: bool,
+) {
     let theme_items: Vec<MenuItem> = builtin_themes()
         .into_iter()
         .map(|t| {
@@ -278,6 +284,8 @@ pub fn apply_native_menus(cx: &mut App, lang: ResolvedLang, active_theme_id: &st
             MenuItem::action(tr(lang, "menu.sidebar"), ToggleSidebar),
             MenuItem::action(tr(lang, "menu.detail"), ToggleDetailPanel),
             MenuItem::action(tr(lang, "menu.toolbar"), ToggleToolbar),
+            MenuItem::action(tr(lang, "menu.autoFitWidth"), ToggleAutoFitWidth)
+                .checked(auto_fit_width),
         ]),
         Menu::new(tr(lang, "menu.theme")).items(theme_items),
         Menu::new(tr(lang, "menu.help")).items([
