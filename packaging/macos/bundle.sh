@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 APP_NAME="JotMD"
-VERSION="1.1.1"
+VERSION="1.1.2"
 TARGET_TRIPLE="${1:-}"
 
 if [[ -n "$TARGET_TRIPLE" ]]; then

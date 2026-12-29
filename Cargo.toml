@@ -1,6 +1,6 @@
 [package]
 name = "jotmd"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2024"
 description = "JotMD — Pure Rust GPU-accelerated WYSIWYG Markdown desktop editor"
 license = "MIT"
