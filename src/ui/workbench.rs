@@ -5,7 +5,8 @@ use std::time::Duration;
 use async_channel::Sender;
 use gpui::{
     Animation, AnimationExt, App, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    PathPromptOptions, Pixels, Point, Window, WindowAppearance, div, ease_out_quint, prelude::*, px,
+    PathPromptOptions, Pixels, Point, ScrollHandle, Window, WindowAppearance, div, ease_out_quint,
+    prelude::*, px,
 };
 
 use crate::core::export::{build_theme_export_css, export_html_file, render_markdown_to_html_fragment};
@@ -107,6 +108,20 @@ pub struct DocumentTab {
     pub snapshots: Vec<SnapshotEntry>,
 }
 
+#[derive(Default)]
+pub struct PanelScrollHandles {
+    pub file_tree: ScrollHandle,
+    pub search_results: ScrollHandle,
+    pub outline: ScrollHandle,
+    pub info: ScrollHandle,
+    pub marks: ScrollHandle,
+    pub history: ScrollHandle,
+    pub links: ScrollHandle,
+    pub settings: ScrollHandle,
+    pub palette: ScrollHandle,
+    pub slash_menu: ScrollHandle,
+}
+
 pub struct JotWorkbench {
     pub focus_handle: FocusHandle,
     pub settings: AppSettings,
@@ -161,6 +176,7 @@ pub struct JotWorkbench {
     pub toast: Option<String>,
     toast_seq: u64,
     theme_cache_dirty: bool,
+    pub scroll_handles: PanelScrollHandles,
 }
 
 impl Focusable for JotWorkbench {
@@ -370,6 +386,7 @@ impl JotWorkbench {
             toast: None,
             toast_seq: 0,
             theme_cache_dirty: false,
+            scroll_handles: PanelScrollHandles::default(),
         };
 
         wb.apply_colors_to_fields(cx);

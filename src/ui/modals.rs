@@ -9,6 +9,7 @@ use gpui::{
 use crate::i18n::{tr, tr_theme_desc};
 use crate::themes::builtin_themes;
 use crate::ui::icons::{icon, sp};
+use crate::ui::scrollbar::{wrap_flex_scrollable, wrap_sized_scrollable};
 use crate::ui::workbench::{
     ContextMenuKind, ContextMenuState, JotWorkbench, PaletteMode, SettingsSection,
 };
@@ -102,6 +103,9 @@ impl JotWorkbench {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings_modal = Some(sec);
+                        this.scroll_handles
+                            .settings
+                            .set_offset(gpui::point(px(0.0), px(0.0)));
                         cx.notify();
                     })),
             );
@@ -382,26 +386,33 @@ impl JotWorkbench {
                             ),
                     )
                     // Independent scrollable body (cannot scroll the header or background editor!)
-                    .child(
+                    .child(wrap_flex_scrollable(
+                        "settings-content-scrollbar",
+                        &self.scroll_handles.settings,
+                        p.is_dark,
+                        false,
                         div()
                             .id("settings-content-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
+                            .size_full()
                             .overflow_y_scroll()
-                            .px(sp(36.0))
-                            .py(sp(22.0))
+                            .track_scroll(&self.scroll_handles.settings)
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(sp(740.0))
-                                    .pb(sp(36.0))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(sp(20.0))
-                                    .child(body),
+                                    .px(sp(36.0))
+                                    .py(sp(22.0))
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(sp(740.0))
+                                            .pb(sp(36.0))
+                                            .flex()
+                                            .flex_col()
+                                            .gap(sp(20.0))
+                                            .child(body),
+                                    ),
                             ),
-                    ),
+                    )),
             )
             .with_animation(
                 "settings-panel-enter",
@@ -1723,9 +1734,7 @@ impl JotWorkbench {
         let query = self.palette_input.read(cx).text().trim().to_lowercase();
 
         let mut list = div()
-            .id("palette-list-scroll")
-            .max_h(sp(360.0))
-            .overflow_y_scroll()
+            .w_full()
             .p(sp(6.0))
             .flex()
             .flex_col()
@@ -1925,7 +1934,18 @@ impl JotWorkbench {
                             ))
                             .child(div().flex_1().min_w_0().child(self.palette_input.clone())),
                     )
-                    .child(list)
+                    .child(wrap_sized_scrollable(
+                        "palette-list-scrollbar",
+                        &self.scroll_handles.palette,
+                        p.is_dark,
+                        div()
+                            .id("palette-list-scroll")
+                            .w_full()
+                            .max_h(sp(360.0))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll_handles.palette)
+                            .child(list),
+                    ))
                     .with_animation(
                         "palette-card-enter",
                         Animation::new(Duration::from_millis(135)).with_easing(ease_out_quint()),
@@ -1957,26 +1977,10 @@ impl JotWorkbench {
             ("fm", tr(lang, "menu.frontMatter")),
         ];
 
-        let mut menu = div()
-            .id("slash-menu")
-            .occlude()
-            .absolute()
-            .left(origin.x.clamp(px(16.0), px(720.0)))
-            .top(origin.y.clamp(px(48.0), px(420.0)))
-            .w(sp(230.0))
-            .max_h(sp(300.0))
-            .overflow_y_scroll()
-            .p(sp(5.0))
-            .rounded(sp(9.0))
-            .bg(p.bg)
-            .border_1()
-            .border_color(p.border)
-            .shadow_lg()
-            .flex()
-            .flex_col();
+        let mut menu_items = div().w_full().p(sp(5.0)).flex().flex_col();
 
         for (i, &(action_id, label)) in items.iter().enumerate() {
-            menu = menu.child(
+            menu_items = menu_items.child(
                 div()
                     .id(("slash-it", i))
                     .px(sp(10.0))
@@ -1993,7 +1997,31 @@ impl JotWorkbench {
             );
         }
 
-        menu
+        div()
+            .id("slash-menu")
+            .occlude()
+            .absolute()
+            .left(origin.x.clamp(px(16.0), px(720.0)))
+            .top(origin.y.clamp(px(48.0), px(420.0)))
+            .w(sp(230.0))
+            .rounded(sp(9.0))
+            .bg(p.bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .overflow_hidden()
+            .child(wrap_sized_scrollable(
+                "slash-menu-scrollbar",
+                &self.scroll_handles.slash_menu,
+                p.is_dark,
+                div()
+                    .id("slash-menu-scroll")
+                    .w_full()
+                    .max_h(sp(300.0))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handles.slash_menu)
+                    .child(menu_items),
+            ))
     }
 
     pub fn render_context_menu(

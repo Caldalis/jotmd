@@ -9,6 +9,7 @@ use gpui::{
 use crate::core::fs_ops::FileNode;
 use crate::i18n::tr;
 use crate::ui::icons::{icon, sp};
+use crate::ui::scrollbar::wrap_flex_scrollable;
 use crate::ui::workbench::{
     ContextMenuKind, ContextMenuState, DetailTab, JotWorkbench, PaletteMode, SettingsSection,
     SidebarTab,
@@ -498,11 +499,8 @@ impl JotWorkbench {
             let filter = self.file_filter.read(cx).text().trim().to_lowercase();
             let active_path = self.tabs.get(self.active_tab).and_then(|t| t.path.clone());
 
-            let mut list = div()
-                .id("file-tree-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
+            let mut list_content = div()
+                .w_full()
                 .px(sp(6.0))
                 .pb(sp(12.0))
                 .flex()
@@ -510,8 +508,8 @@ impl JotWorkbench {
                 .gap(sp(1.0));
 
             let mut row_counter = 0usize;
-            list = self.append_tree_nodes(
-                list,
+            list_content = self.append_tree_nodes(
+                list_content,
                 &self.file_tree,
                 0,
                 &filter,
@@ -521,7 +519,7 @@ impl JotWorkbench {
             );
 
             if row_counter == 0 {
-                list = list.child(
+                list_content = list_content.child(
                     div()
                         .py(sp(22.0))
                         .text_center()
@@ -530,6 +528,19 @@ impl JotWorkbench {
                         .child(tr(lang, "sidebar.noMatchingFiles")),
                 );
             }
+
+            let list = wrap_flex_scrollable(
+                "file-tree-scrollbar",
+                &self.scroll_handles.file_tree,
+                p.is_dark,
+                true,
+                div()
+                    .id("file-tree-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handles.file_tree)
+                    .child(list_content),
+            );
 
             let tool_btn = |id: &'static str, icon_path: &'static str| {
                 div()
@@ -608,10 +619,7 @@ impl JotWorkbench {
         } else {
             // Refined reference-inspired empty folder state (subtle centered icon card + clean compact CTA)
             let mut empty = div()
-                .id("sidebar-empty")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
+                .w_full()
                 .px(sp(12.0))
                 .py(sp(16.0))
                 .flex()
@@ -775,21 +783,33 @@ impl JotWorkbench {
                 empty = empty.child(rec_files);
             }
 
-            empty.into_any_element()
+            wrap_flex_scrollable(
+                "sidebar-empty-scrollbar",
+                &self.scroll_handles.file_tree,
+                p.is_dark,
+                true,
+                div()
+                    .id("sidebar-empty")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handles.file_tree)
+                    .child(empty),
+            )
+            .into_any_element()
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn append_tree_nodes(
         &self,
-        mut container: gpui::Stateful<gpui::Div>,
+        mut container: gpui::Div,
         nodes: &[FileNode],
         depth: usize,
         filter: &str,
         active_path: Option<&str>,
         counter: &mut usize,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> gpui::Div {
         let p = self.theme.palette;
 
         for node in nodes {
@@ -968,10 +988,7 @@ impl JotWorkbench {
         };
 
         let mut results_box = div()
-            .id("search-results-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
             .px(sp(8.0))
             .pb(sp(12.0));
 
@@ -1107,7 +1124,18 @@ impl JotWorkbench {
                         ),
                     ),
             )
-            .child(results_box)
+            .child(wrap_flex_scrollable(
+                "search-results-scrollbar",
+                &self.scroll_handles.search_results,
+                p.is_dark,
+                true,
+                div()
+                    .id("search-results-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handles.search_results)
+                    .child(results_box),
+            ))
             .into_any_element()
     }
 
@@ -1199,10 +1227,7 @@ impl JotWorkbench {
             .unwrap_or(1);
 
         let mut scroll = div()
-            .id("outline-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
             .px(sp(8.0))
             .pb(sp(14.0))
             .flex()
@@ -1302,7 +1327,18 @@ impl JotWorkbench {
             .flex()
             .flex_col()
             .child(div().px(sp(8.0)).py(sp(8.0)).child(self.outline_filter.clone()))
-            .child(scroll)
+            .child(wrap_flex_scrollable(
+                "outline-scrollbar",
+                &self.scroll_handles.outline,
+                p.is_dark,
+                true,
+                div()
+                    .id("outline-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll_handles.outline)
+                    .child(scroll),
+            ))
             .into_any_element()
     }
 
@@ -1365,11 +1401,8 @@ impl JotWorkbench {
 
         let reveal_path = tab.path.clone();
 
-        div()
-            .id("info-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+        let info_content = div()
+            .w_full()
             .p(sp(10.0))
             .flex()
             .flex_col()
@@ -1453,8 +1486,21 @@ impl JotWorkbench {
                             cx.reveal_path(Path::new(&path_str));
                         })),
                 )
-            })
-            .into_any_element()
+            });
+
+        wrap_flex_scrollable(
+            "info-scrollbar",
+            &self.scroll_handles.info,
+            p.is_dark,
+            true,
+            div()
+                .id("info-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll_handles.info)
+                .child(info_content),
+        )
+        .into_any_element()
     }
 
     fn render_detail_marks(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1467,10 +1513,7 @@ impl JotWorkbench {
             .unwrap_or_default();
 
         let mut list = div()
-            .id("marks-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
             .p(sp(10.0))
             .flex()
             .flex_col()
@@ -1573,7 +1616,19 @@ impl JotWorkbench {
             }
         }
 
-        list.into_any_element()
+        wrap_flex_scrollable(
+            "marks-scrollbar",
+            &self.scroll_handles.marks,
+            p.is_dark,
+            true,
+            div()
+                .id("marks-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll_handles.marks)
+                .child(list),
+        )
+        .into_any_element()
     }
 
     fn render_detail_history(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1586,10 +1641,7 @@ impl JotWorkbench {
             .unwrap_or_default();
 
         let mut list = div()
-            .id("hist-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
             .p(sp(10.0))
             .flex()
             .flex_col()
@@ -1690,7 +1742,19 @@ impl JotWorkbench {
             }
         }
 
-        list.into_any_element()
+        wrap_flex_scrollable(
+            "hist-scrollbar",
+            &self.scroll_handles.history,
+            p.is_dark,
+            true,
+            div()
+                .id("hist-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll_handles.history)
+                .child(list),
+        )
+        .into_any_element()
     }
 
     fn render_detail_links(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1703,10 +1767,7 @@ impl JotWorkbench {
             .unwrap_or_default();
 
         let mut list = div()
-            .id("links-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+            .w_full()
             .p(sp(10.0))
             .flex()
             .flex_col()
@@ -1785,7 +1846,19 @@ impl JotWorkbench {
             }
         }
 
-        list.into_any_element()
+        wrap_flex_scrollable(
+            "links-scrollbar",
+            &self.scroll_handles.links,
+            p.is_dark,
+            true,
+            div()
+                .id("links-scroll")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll_handles.links)
+                .child(list),
+        )
+        .into_any_element()
     }
 
     pub fn render_statusbar(&self, cx: &mut Context<Self>) -> impl IntoElement {

@@ -30,6 +30,7 @@ use crate::renderers::mermaid::render_mermaid;
 use crate::renderers::syntax::highlight_code_lines;
 use crate::themes::{HeadingStyle, ResolvedTheme, color_to_css_hex};
 use crate::ui::icons::icon;
+use crate::ui::scrollbar::OverlayScrollbar;
 
 actions!(
     editor,
@@ -186,7 +187,7 @@ pub struct MarkdownEditor {
     cached_blocks: Rc<Vec<DocBlock>>,
     cached_outline: Rc<Vec<OutlineHeading>>,
     paint_cache: Rc<RefCell<EditorPaintCache>>,
-    scroll_anim: Option<(f32, f32, Instant, f32)>,
+    scroll_anim: Option<(f32, f32, Instant, f32, f32)>,
     caret_visible: bool,
     caret_epoch: u64,
 }
@@ -326,7 +327,7 @@ impl MarkdownEditor {
             self.scroll_handle.set_offset(point(cur.x, px(clamped_target)));
             return;
         }
-        self.scroll_anim = Some((cur_y, clamped_target, Instant::now(), duration_secs));
+        self.scroll_anim = Some((cur_y, clamped_target, Instant::now(), duration_secs, cur_y));
         cx.notify();
     }
 
@@ -402,7 +403,7 @@ impl MarkdownEditor {
         let step = (vp.size.height * 0.82).max(px(200.0));
         let base_y = self
             .scroll_anim
-            .map(|(_, target, _, _)| px(target))
+            .map(|(_, target, _, _, _)| px(target))
             .unwrap_or_else(|| self.scroll_handle.offset().y);
         let next_y = (base_y + step).min(px(0.0));
         self.start_smooth_scroll(next_y, 0.16, cx);
@@ -413,7 +414,7 @@ impl MarkdownEditor {
         let step = (vp.size.height * 0.82).max(px(200.0));
         let base_y = self
             .scroll_anim
-            .map(|(_, target, _, _)| px(target))
+            .map(|(_, target, _, _, _)| px(target))
             .unwrap_or_else(|| self.scroll_handle.offset().y);
         let max_scroll = self.scroll_handle.max_offset().y;
         let next_y = (base_y - step).max(-max_scroll);
@@ -3574,16 +3575,22 @@ impl Render for MarkdownEditor {
         crate::renderers::drain_evicted_images(window);
 
         // Advance smooth cubic ease-out scroll animation synchronized to display refresh
-        if let Some((start_y, target_y, started, duration)) = self.scroll_anim {
-            let t = (started.elapsed().as_secs_f32() / duration.max(0.01)).clamp(0.0, 1.0);
-            let eased = 1.0 - (1.0 - t).powi(3);
-            let y = start_y + (target_y - start_y) * eased;
+        if let Some((start_y, target_y, started, duration, last_applied_y)) = self.scroll_anim {
             let cur = self.scroll_handle.offset();
-            self.scroll_handle.set_offset(point(cur.x, px(y)));
-            if t >= 1.0 {
+            if (f32::from(cur.y) - last_applied_y).abs() > 0.5 {
+                // Immediately yield when an external interaction (e.g. scrollbar drag) takes over
                 self.scroll_anim = None;
             } else {
-                window.request_animation_frame();
+                let t = (started.elapsed().as_secs_f32() / duration.max(0.01)).clamp(0.0, 1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                let y = start_y + (target_y - start_y) * eased;
+                self.scroll_handle.set_offset(point(cur.x, px(y)));
+                if t >= 1.0 {
+                    self.scroll_anim = None;
+                } else {
+                    self.scroll_anim = Some((start_y, target_y, started, duration, y));
+                    window.request_animation_frame();
+                }
             }
         }
 
@@ -3597,7 +3604,7 @@ impl Render for MarkdownEditor {
             self.render_wysiwyg_mode(is_focused, viewport_w, window, cx)
         };
 
-        div()
+        let scroll_viewport = div()
             .id("markdown-editor-root")
             .key_context("MarkdownEditor")
             .track_focus(&self.focus_handle)
@@ -3683,6 +3690,18 @@ impl Render for MarkdownEditor {
                 paint_cache: self.paint_cache.clone(),
                 rendered_viewport_w: viewport_w,
             })
-            .child(body)
+            .child(body);
+
+        div()
+            .relative()
+            .size_full()
+            .bg(bg)
+            .overflow_hidden()
+            .child(scroll_viewport)
+            .child(OverlayScrollbar::new(
+                "editor-scrollbar",
+                self.scroll_handle.clone(),
+                self.theme.is_dark,
+            ))
     }
 }
